@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { BUILTIN_AGENTS } from "../data/agents.ts"
 import { BUILTIN_CATEGORIES } from "../data/categories.ts"
 import { loadBuiltinCommands, type CommandDefinition } from "../commands/builtin.ts"
-import { getAgentPrompt, getAvoidAiSlopPrompt, getCategoryModelCalibration, getCategoryPrompt, getDeepworkPrompt, getShellSafetyPrompt, pickDeepworkVariantForAgent, pickModelBaseCalibrationVariant, pickModelCalibrationVariants } from "../intent/prompt-loader.ts"
+import { getAgentPrompt, getAvoidAiSlopPrompt, getCategoryModelCalibration, getCategoryPrompt, getDeepworkPrompt, getExecutionGuidance, getShellSafetyPrompt, pickDeepworkVariantForAgent, pickModelBaseCalibrationVariant, pickModelCalibrationVariants } from "../intent/prompt-loader.ts"
 import { buildSkillCommand, DEFAULT_SKILLS_ROOT, loadSharedSkills, loadV1SkillCommands } from "../intent/skill-loader.ts"
 import { resolveMcpServers } from "../mcp/index.ts"
 import type {
@@ -469,12 +469,7 @@ function promptForBuiltinAgent(
   const promptName = agent.promptSource ?? agent.name
   const rolePrompt = getAgentPrompt(promptName).trim()
   const modelPrompt = deepworkPromptForAgent(agent, override, workflow, selectedModel, promptName).trim()
-  const prompt = !rolePrompt
-    ? modelPrompt
-    : !modelPrompt
-      ? rolePrompt
-      : `${rolePrompt}\n\n---\n\n<workflow-model-calibration>\nThe role prompt above is authoritative for this agent's scope, permissions, and output contract. Use the selected workflow guidance below only for reliability and general execution discipline when it does not conflict with the role prompt.\n\n${modelPrompt}\n</workflow-model-calibration>`
-  return prompt
+  return composeBuiltinPrompt(rolePrompt, modelPrompt, "The role prompt above is authoritative for this agent's scope, permissions, and output contract. Use the selected workflow guidance below only for reliability and general execution discipline when it does not conflict with the role prompt.")
 }
 
 function promptForBuiltinCategory(
@@ -494,15 +489,15 @@ function promptForBuiltinCategory(
     categoryCalibration,
     ...modelCalibrations,
   ])
-  const calibrationIntro = calibration
-    ? "The category role prompt above is authoritative for this agent's scope, permissions, and output contract. Use the workflow/model guidance below only for model calibration when it does not conflict with the category role prompt."
-    : ""
-  const prompt = !rolePrompt
-    ? calibration
-    : !calibration
-      ? rolePrompt
-      : `${rolePrompt}\n\n---\n\n<workflow-model-calibration>\n${calibrationIntro}\n\n${calibration}\n</workflow-model-calibration>`
-  return prompt
+  return composeBuiltinPrompt(rolePrompt, calibration, "The category role prompt above is authoritative for this agent's scope, permissions, and output contract. Use the workflow/model guidance below only for model calibration when it does not conflict with the category role prompt.")
+}
+
+function composeBuiltinPrompt(role: string, calibration: string, intro: string): string {
+  if (!role && !calibration) return ""
+  const modelLayer = role && calibration
+    ? `<workflow-model-calibration>\n${intro}\n\n${calibration}\n</workflow-model-calibration>`
+    : calibration
+  return [role, getExecutionGuidance(), modelLayer].filter(Boolean).join("\n\n---\n\n")
 }
 
 function categoryAsAgent(c: Category, override?: ModelRequirement): Agent {

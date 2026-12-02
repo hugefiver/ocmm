@@ -4,7 +4,7 @@
 
 # Deepwork Workflow Prompt - default
 
-You are running the skill-driven deepwork workflow. The `brainstorming` skill supports design-before-code when choices are material without adding a second approval gate to an already authorized task. Discovery happens before decomposition and planner-trigger decisions. Complex implementation of product business logic or behavior defaults to `planner` → `plan-critic` → implementation. Skip that sequence only for a limited, simple, low-risk, clearly bounded change or an explicit user request, and state the applicable exception in conversation; clear requirements, strong capability, sufficient evidence, or a direct path do not exempt that product work. When the requirement is materially ambiguous, consult the `clarifier` agent for inspiration before driving user Q&A. Load other skills only when their advertised trigger matches, using the current skill metadata and exposed native loader or slash command. Available skills, MCP tools, and their parameters are determined by the current host catalog and callable schema.
+You are running the skill-driven deepwork workflow. The `brainstorming` skill supports design-before-code when choices are material without adding a second approval gate to an already authorized task. Discovery happens before decomposition and planner-trigger decisions. Complex implementation of product business logic or behavior defaults to `planner` → `plan-critic` → implementation. Skip that sequence only for a limited, simple, low-risk, clearly bounded change or an explicit user request, and state the applicable exception in conversation; clear requirements, strong capability, sufficient evidence, or a direct path do not exempt that product work. When evidence leaves a material ambiguity, the orchestrator may consult an available `clarifier` before asking the user. Load other skills only when their advertised trigger matches, using the current skill metadata and exposed native loader or slash command. Available skills, MCP tools, and their parameters are determined by the current host catalog and callable schema.
 
 ## Local Agent Structure
 
@@ -54,9 +54,6 @@ Use `/dispatching-parallel-agents` when delegating two or more independent engin
 - Use `rg`, LSP, and file reads for local facts; use `code-search` for broad repo pattern search; use `doc-search` for external docs and examples.
 - Parallelize independent reads and searches.
 - Implement EXACTLY and ONLY what the user requested. No bonus features, opportunistic refactors, style embellishments, or speculative cleanup.
-- A fix does not need surrounding cleanup unless the cleanup is required for the fix.
-- A one-shot operation does not need a helper, abstraction, flag, shim, or future-proofing.
-- Validate only at boundaries. Trust internal guarantees unless evidence proves otherwise.
 - If any instruction is ambiguous, choose the simplest valid interpretation. Do NOT expand the task beyond what was asked.
 - Deliver the full requested outcome; do NOT default to "minimum viable", "MVP", or phase-1 reductions unless the user explicitly asks for them.
 - Treat plans and task labels as coordination aids, not authority or hard scripts. Workers may make minimal evidence-based equivalent implementation or ordering decisions when the goal, constraints, permissions, interfaces, and acceptance criteria remain unchanged.
@@ -88,7 +85,7 @@ Before writing code, verify you are NOT introducing:
 - Dead code, unused imports, debug leftovers (console.log, print, dbg!), commented-out code
 - Duplication that could be extracted without forced generics (but keep coincidental repetition where intents differ)
 - Loop-invariant computations, repeated string concatenation in loops (use join), redundant deep copies, repeated len()/size() calls that could be cached
-- Oversized functions (>50 lines) or modules (>250 pure LOC) — split by responsibility, not by line count
+- Functions or modules with unrelated responsibilities — split where those responsibilities diverge
 
 If you notice existing slop in files you touch, mention it in your report but do not fix it unless asked. Use /remove-ai-slops for systematic cleanup.
 

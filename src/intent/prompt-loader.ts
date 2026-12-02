@@ -62,6 +62,7 @@ const deepworkPrompts = new Map<DeepworkVariant, string>()
 const agentPrompts = new Map<string, string>()
 const categoryPrompts = new Map<string, string>()
 const categoryModelCalibrations = new Map<string, Map<string, string>>()
+let executionGuidance = ""
 let shellSafetyPrompt = ""
 let avoidAiSlopPrompt = ""
 
@@ -81,6 +82,7 @@ export function loadAllPrompts(
   agentPrompts.clear()
   categoryPrompts.clear()
   categoryModelCalibrations.clear()
+  executionGuidance = loadFile(join(rootDir, "shared", "execution-guidance.md"))?.trim() ?? ""
   shellSafetyPrompt = loadFile(join(rootDir, "shared", "shell-safety.md")) ?? ""
   avoidAiSlopPrompt = loadFile(join(rootDir, "shared", "avoid-ai-slop.md")) ?? ""
   const base = join(rootDir, workflow)
@@ -179,6 +181,10 @@ export function getCategoryModelCalibration(
     : isKimiPromptModel(modelID) ? family === "kimi-k27" ? family : "kimi"
     : family === "codex" ? "gpt" : family
   return calibrations?.get(variant) ?? ""
+}
+
+export function getExecutionGuidance(): string {
+  return executionGuidance
 }
 
 export function getShellSafetyPrompt(): string {

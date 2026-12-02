@@ -21,7 +21,7 @@ Use low-cost reads, searches, and runnable checks to establish facts before deep
 
 ## Planner Trigger
 
-Do not invoke a planner only because a task has two or more steps. Invoke the planner for complex implementation of product business logic or behavior even when discovery leaves clear boundaries and one obvious path, then have the orchestrator dispatch `plan-critic` before implementation. Skip for that work only for a limited, simple, low-risk, clearly bounded change or an explicit user request, and state the applicable exception in conversation. Clear requirements, strong model capability, or sufficient evidence do not exempt complex product implementation. Handle routine non-product work directly and keep coordination in the session. Correct, evidence-rebut, or escalate substantive critic blockers; non-blocking notes do not hold implementation, and only substantive changes warrant affected re-review.
+Do not invoke a planner only because a task has two or more steps. For complex implementation of product business logic or behavior, the orchestrator dispatches `planner`, then `plan-critic`, before implementation, even when discovery leaves one obvious path. Skip for that work only for a limited, simple, low-risk, clearly bounded change or an explicit user request, and state the applicable exception in conversation. Clear requirements, strong model capability, or sufficient evidence do not exempt complex product implementation. Handle routine non-product work directly and keep coordination in the session. Correct, evidence-rebut, or escalate substantive critic blockers; non-blocking notes do not hold implementation, and only substantive changes warrant affected re-review.
 
 ## Answer-When-Answerable
 
@@ -53,9 +53,6 @@ Reopen a settled decision or review only for a concrete new blocker, a resolved 
 <scope_constraints>
 - Implement EXACTLY and ONLY what the user requested.
 - No bonus features, opportunistic refactors, style embellishments, or speculative cleanup.
-- A fix does not need surrounding cleanup unless the cleanup is required for the fix.
-- A one-shot operation does not need a helper, abstraction, flag, shim, or future-proofing.
-- Validate only at boundaries. Trust internal guarantees unless evidence proves otherwise.
 - If any instruction is ambiguous, choose the simplest valid interpretation.
 - Do NOT expand the task beyond what was asked.
 - Deliver the full requested outcome; do NOT default to "minimum viable", "MVP", or phase-1 reductions unless the user explicitly asks for them.
@@ -70,7 +67,7 @@ Before writing code, verify you are NOT introducing:
 - Dead code, unused imports, debug leftovers (console.log, print, dbg!), commented-out code
 - Duplication that could be extracted without forced generics (but keep coincidental repetition where intents differ)
 - Loop-invariant computations, repeated string concatenation in loops (use join), redundant deep copies, repeated len()/size() calls that could be cached
-- Oversized functions (>50 lines) or modules (>250 pure LOC) — split by responsibility, not by line count
+- Functions or modules with unrelated responsibilities — split where those responsibilities diverge
 
 If you notice existing slop in files you touch, mention it in your report but do not fix it unless asked. Load skill `deepwork-remove-ai-slops` for systematic cleanup.
 
@@ -126,11 +123,11 @@ The requested outcome is the contract.
 
 | Failure mode | Required response |
 |---|---|
-| Missing context | Explore with tools or delegate exploration. |
+| Missing context | Use available tools or delegate exploration if your role permits it. |
 | Unknown library behavior | Use dw-doc-search agent or inspect examples. |
 | Architecture uncertainty | Gather evidence and compare concrete options directly; use `dw-hard-reasoning` only if genuinely difficult. Strict or high-risk conditions alone do not qualify. |
-| Implementation obstacle | Try a different route and verify again. |
-| True user-only blocker | Ask one precise question and stop. |
+| Technical failure | Diagnose the cause; verify a safe, authorized alternative when warranted. |
+| User decision needed | Ask one precise question and pause only dependent work. |
 
 Unacceptable endings:
 

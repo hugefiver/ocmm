@@ -14,6 +14,9 @@ test("planning role composition orders and deduplicates synthetic model layers",
   const roles = ["orchestrator", "reviewer", "planner", "clarifier", "plan-critic"]
   const marker = (area: string, name: string) => `[fixture:${area}:${name}]`
   try {
+    const common = marker("shared", "execution")
+    mkdirSync(join(root, "shared"))
+    writeFileSync(join(root, "shared", "execution-guidance.md"), common)
     mkdirSync(join(root, "skills"))
     for (const workflow of ["v1", "codex"] as const) {
       for (const [area, names] of [["agents", roles], ["deepwork", variants]] as const) {
@@ -96,7 +99,9 @@ test("planning role composition orders and deduplicates synthetic model layers",
           ...(calibration ? [calibration] : []),
         ])]
         assert.equal(categoryPrompt.split(categoryRoleMarker).length - 1, 1, `${workflow}/${model}/category/role once`)
-        let previousCategoryLayer = categoryPrompt.indexOf(categoryRoleMarker)
+        assert.equal(categoryPrompt.split(common).length - 1, 1)
+        let previousCategoryLayer = categoryPrompt.indexOf(common)
+        assert.ok(previousCategoryLayer > categoryPrompt.indexOf(categoryRoleMarker))
         for (const layer of categoryLayers) {
           const layerMarker = marker("deepwork", layer)
           assert.equal(categoryPrompt.split(layerMarker).length - 1, 1, `${workflow}/${model}/category/${layer}: once`)
@@ -119,7 +124,9 @@ test("planning role composition orders and deduplicates synthetic model layers",
           ])]
           const roleMarker = marker("agents", role)
           assert.equal(assembled.split(roleMarker).length - 1, 1, `${workflow}/${model}/${name}: role once`)
-          let previous = assembled.indexOf(roleMarker)
+          assert.equal(assembled.split(common).length - 1, 1)
+          let previous = assembled.indexOf(common)
+          assert.ok(previous > assembled.indexOf(roleMarker))
           for (const layer of expectedLayers) {
             const layerMarker = marker("deepwork", layer)
             assert.equal(assembled.split(layerMarker).length - 1, 1, `${workflow}/${model}/${name}/${layer}: once`)
@@ -141,6 +148,14 @@ test("planning role composition orders and deduplicates synthetic model layers",
             assert.equal(assembled.split("<ocmm-workflow-boundaries>").length - 1, 1, `${workflow}/${model}/${name}: workflow boundary once`)
           }
         }
+      }
+      const custom = marker("host", "override")
+      const overridden = { agent: { planner: { prompt: custom }, deep: { prompt: custom } } }
+      const handler = createConfigHandler({ getConfig: () => ({ ...defaultConfig(), workflow }), skillsRoot: join(root, "skills") })
+      await handler(overridden, undefined)
+      for (const { prompt } of [overridden.agent.planner, overridden.agent.deep]) {
+        assert.ok(prompt.includes(custom), "explicit host prompt is preserved")
+        assert.ok(!prompt.includes(common), "explicit host prompt bypasses the shared execution layer")
       }
       for (const catalogModel of ["Group/GPT 6_2_ASTRA-fast", "Group/6.2Astra-128k"]) {
         const target = {
