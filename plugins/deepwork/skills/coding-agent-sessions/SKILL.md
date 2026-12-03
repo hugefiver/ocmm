@@ -43,7 +43,18 @@ If scope is broad (multi-month, many repos/platforms, or a vague "what happened 
 
 4. **Read details from search results before ad hoc digging.** Search results include `detail_hint`; run that `read <session-id> --platform <platform>` command to see the first user prompt, last user prompt, events, and child sessions together.
 
-5. **Verify by opening raw transcripts for claims.** The finder normalizes formats; the raw `path` remains the source of truth.
+5. **Verify claims against the raw transcript.** When you have the exact path to a `.jsonl` file, read a bounded slice without scanning session stores.
+
+## Read a JSONL File by Path
+
+```bash
+python3 scripts/find-agent-sessions.py read --path "/path/to/session.jsonl"
+python3 scripts/find-agent-sessions.py get --path "/path/to/session.jsonl" --from head --max-bytes 65536
+```
+
+`read` and `get` accept one explicit regular `.jsonl` file. Path mode defaults to `--from tail --max-bytes 32768`; `--max-bytes` accepts `1` to `1048576`. Do not combine `--path` with session IDs or scan options. Outside path mode, `--from` remains a date filter.
+
+The response includes `path`, `from`, `max_bytes`, `file_size`, `start_offset`, `end_offset`, `truncated`, and `events`. The offsets are zero-based byte positions for the selected complete-line span; `end_offset` is exclusive. `truncated` is true when the span omits bytes from the file. Each event is `{"byte": N, "record": {...}}`, where `byte` is the zero-based byte position of the source line's first byte and `record` is the decoded JSON object. Events stay in file order. Partial and malformed records are skipped; a complete final record does not need a trailing newline.
 
 ## Output Contract
 
@@ -142,7 +153,7 @@ Use this skill for any request to find, read, or inspect a local coding-agent se
 
 The current callable dispatch-tool schema is the only authority. Examples are not feature proof; omit hidden fields.
 
-Compatibility routing never relaxes role delegation permission, target allowlists, or workflow ownership. Only call `create_goal` when a user, system, or developer instruction explicitly requests runtime goal creation. Ordinary workflow, planning, delegation, or a `GOAL:` line does not qualify.
+Compatibility routing never relaxes role delegation permission, target allowlists, or workflow ownership. For generic dispatch without a role prompt, include the child reporting defaults in the assignment. Only call `create_goal` when a user, system, or developer instruction explicitly requests runtime goal creation. Ordinary workflow, planning, delegation, or a `GOAL:` line does not qualify.
 
 Use the first permitted route in this order:
 
@@ -159,7 +170,7 @@ For generic or flat dispatch, clear prose is sufficient. These labels are illust
 
 Workers may discover relevant resources within the communicated scope; do not require exhaustive file lists, per-item revision/hash/receipt locks, or fixed report fields. Discovery does not expand permissions or bypass material ownership, irreversible-operation, or protocol/integrity identity boundaries. Workers run lightweight local checks for substantive changes and return outcomes, changes, local evidence/results, and material risks or unverified coverage in conversation, not workspace reports. The orchestrator owns integration and consolidated global/heavy verification, not full suites per small task; required safety, release, pre-commit, and user checks remain binding. A generic brief does not load a profile, select a model, attach a skill, or enable a missing feature.
 
-When the planning logical-tier selector chooses the unsuffixed normal profile and the callable schema proves exact-profile selection is available, the V1 example is `multi_agent_v1.spawn_agent(agent_type="dw-plan-critic", message="Review the current implementation plan and return concrete findings with supporting evidence.")`. V1 may send `model` only when the current callable schema exposes `model`. V1 may send exactly the schema-named `reasoning` or `reasoning_effort` field only when that exact field is exposed. If either field is hidden, omit it; never send both reasoning spellings. V1 may add `fork_context` only when the callable V1 schema exposes it and an explicit inheritance decision requires it.
+When the planning logical-tier selector chooses the unsuffixed normal profile and the callable schema proves exact-profile selection is available, the V1 example is `multi_agent_v1.spawn_agent(agent_type="dw-plan-critic", message="Read <plan path>. Review it against <relevant user decisions and constraints>. Return blockers with supporting evidence.")`. V1 may send `model` only when the current callable schema exposes `model`. V1 may send exactly the schema-named `reasoning` or `reasoning_effort` field only when that exact field is exposed. If either field is hidden, omit it; never send both reasoning spellings. V1 may add `fork_context` only when the callable V1 schema exposes it and an explicit inheritance decision requires it.
 
 V2-style flat dispatch uses `spawn_agent` to create, `wait_agent` to await, `followup_task` to continue, and `interrupt_agent` to stop. Use each flat tool only when it is present in the current callable schema and pass only parameters exposed by that tool's schema. No stable `multi_agent_v2` namespace is guaranteed. V2-style flat tools never receive `fork_context`. Never synthesize a namespace, copy parameters between tools, or add hidden parameters.
 

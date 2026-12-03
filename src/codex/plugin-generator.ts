@@ -15,7 +15,7 @@ import { type OcmmConfig } from "../config/schema.ts"
 import { loadConfig, type ConfigHost } from "../config/load.ts"
 import { createConfigHandler } from "../hooks/config.ts"
 import { classifyModelFamily, isGpt61OrLaterSolModel, isGpt6LunaModel, supportsNativeGptMaxReasoning } from "../intent/model-family.ts"
-import { loadAllPrompts } from "../intent/prompt-loader.ts"
+import { getDelegationHandoff, loadAllPrompts } from "../intent/prompt-loader.ts"
 import { DEFAULT_SKILLS_ROOT, loadSharedSkills, loadV1SkillBriefs, V1_SKILL_DIRS } from "../intent/skill-loader.ts"
 import { LOGICAL_TIER_ORDER } from "../logical-tiers/names.ts"
 import { createBuiltinMcps, loadMcpJsonSync, mergeMcpServers } from "../mcp/index.ts"
@@ -567,7 +567,7 @@ function renderCodexDispatchCompatibility(): string {
 
 The current callable dispatch-tool schema is the only authority. Examples are not feature proof; omit hidden fields.
 
-Compatibility routing never relaxes role delegation permission, target allowlists, or workflow ownership. Only call \`create_goal\` when a user, system, or developer instruction explicitly requests runtime goal creation. Ordinary workflow, planning, delegation, or a \`GOAL:\` line does not qualify.
+Compatibility routing never relaxes role delegation permission, target allowlists, or workflow ownership. For generic dispatch without a role prompt, include the child reporting defaults in the assignment. Only call \`create_goal\` when a user, system, or developer instruction explicitly requests runtime goal creation. Ordinary workflow, planning, delegation, or a \`GOAL:\` line does not qualify.
 
 Use the first permitted route in this order:
 
@@ -582,7 +582,7 @@ ${renderCodexGenericDelegationEnvelope()}
 
 Workers may discover relevant resources within the communicated scope; do not require exhaustive file lists, per-item revision/hash/receipt locks, or fixed report fields. Discovery does not expand permissions or bypass material ownership, irreversible-operation, or protocol/integrity identity boundaries. Workers run lightweight local checks for substantive changes and return outcomes, changes, local evidence/results, and material risks or unverified coverage in conversation, not workspace reports. The orchestrator owns integration and consolidated global/heavy verification, not full suites per small task; required safety, release, pre-commit, and user checks remain binding. A generic brief does not load a profile, select a model, attach a skill, or enable a missing feature.
 
-When the planning logical-tier selector chooses the unsuffixed normal profile and the callable schema proves exact-profile selection is available, the V1 example is \`multi_agent_v1.spawn_agent(agent_type="dw-plan-critic", message="Review the current implementation plan and return concrete findings with supporting evidence.")\`. V1 may send \`model\` only when the current callable schema exposes \`model\`. V1 may send exactly the schema-named \`reasoning\` or \`reasoning_effort\` field only when that exact field is exposed. If either field is hidden, omit it; never send both reasoning spellings. V1 may add \`fork_context\` only when the callable V1 schema exposes it and an explicit inheritance decision requires it.
+When the planning logical-tier selector chooses the unsuffixed normal profile and the callable schema proves exact-profile selection is available, the V1 example is \`multi_agent_v1.spawn_agent(agent_type="dw-plan-critic", message="Read <plan path>. Review it against <relevant user decisions and constraints>. Return blockers with supporting evidence.")\`. V1 may send \`model\` only when the current callable schema exposes \`model\`. V1 may send exactly the schema-named \`reasoning\` or \`reasoning_effort\` field only when that exact field is exposed. If either field is hidden, omit it; never send both reasoning spellings. V1 may add \`fork_context\` only when the callable V1 schema exposes it and an explicit inheritance decision requires it.
 
 V2-style flat dispatch uses \`spawn_agent\` to create, \`wait_agent\` to await, \`followup_task\` to continue, and \`interrupt_agent\` to stop. Use each flat tool only when it is present in the current callable schema and pass only parameters exposed by that tool's schema. No stable \`multi_agent_v2\` namespace is guaranteed. V2-style flat tools never receive \`fork_context\`. Never synthesize a namespace, copy parameters between tools, or add hidden parameters.
 
@@ -655,6 +655,8 @@ Reuse passing evidence when it still covers the current claim and no change mate
 Completion means complete functionality, clear usable interfaces, meaningful regression coverage, and evidence from the real surface. Task status labels are informational; acknowledgements alone are not evidence. An optional or redundant child does not block a result already proven through the actual interface. Use stricter process only when the user explicitly requires it or a concrete high-risk boundary needs it, limited to that risk.
 
 Git commits are the compatibility boundary. Uncommitted intermediate behavior may be changed incompatibly to satisfy final requirements without transition shims or tests preserving it. An uncommitted edit to an existing component does not erase its committed contracts; API, security, data, permission, and irreversible-operation changes still require their applicable authorization. This policy does not authorize Git writes. Git writes require user authorization for the specific action. A request that necessarily includes that action is sufficient without asking twice. Implement/fix does not authorize commit; commit does not authorize push, tag, rebase, or release. Do not expand authorization or separately commit specs/plans by default.
+
+${getDelegationHandoff()}
 
 ${renderCodexRuntimeCompatibility()}
 

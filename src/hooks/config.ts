@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { BUILTIN_AGENTS } from "../data/agents.ts"
 import { BUILTIN_CATEGORIES } from "../data/categories.ts"
 import { loadBuiltinCommands, type CommandDefinition } from "../commands/builtin.ts"
-import { getAgentPrompt, getAvoidAiSlopPrompt, getCategoryModelCalibration, getCategoryPrompt, getDeepworkPrompt, getExecutionGuidance, getShellSafetyPrompt, pickDeepworkVariantForAgent, pickModelBaseCalibrationVariant, pickModelCalibrationVariants } from "../intent/prompt-loader.ts"
+import { getAgentPrompt, getAvoidAiSlopPrompt, getCategoryModelCalibration, getCategoryPrompt, getDeepworkPrompt, getDelegationHandoff, getExecutionGuidance, getShellSafetyPrompt, pickDeepworkVariantForAgent, pickModelBaseCalibrationVariant, pickModelCalibrationVariants } from "../intent/prompt-loader.ts"
 import { buildSkillCommand, DEFAULT_SKILLS_ROOT, loadSharedSkills, loadV1SkillCommands } from "../intent/skill-loader.ts"
 import { resolveMcpServers } from "../mcp/index.ts"
 import type {
@@ -497,7 +497,7 @@ function composeBuiltinPrompt(role: string, calibration: string, intro: string):
   const modelLayer = role && calibration
     ? `<workflow-model-calibration>\n${intro}\n\n${calibration}\n</workflow-model-calibration>`
     : calibration
-  return [role, getExecutionGuidance(), modelLayer].filter(Boolean).join("\n\n---\n\n")
+  return [role, getExecutionGuidance(), getDelegationHandoff(), modelLayer].filter(Boolean).join("\n\n---\n\n")
 }
 
 function categoryAsAgent(c: Category, override?: ModelRequirement): Agent {

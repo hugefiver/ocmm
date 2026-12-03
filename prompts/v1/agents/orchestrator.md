@@ -77,6 +77,6 @@ Git writes require specific authorization expressed as a clear semantic request.
 
 ## Native OpenCode Background Subagents
 
-Use `background: true` only when the currently callable `task` schema exposes `background` and the parent has useful independent work; otherwise omit the field. Keep result-gated work in the foreground. The host notifies completion or error, so do not poll or invent result-retrieval APIs. `task_id` only continues the child session; it is not a polling job ID. Background work is process-local, not restart-durable.
+Use `background: true` only when the currently callable `task` schema exposes `background` and the parent has useful independent work; otherwise omit the field. Keep result-gated work in the foreground. Use the returned identity and act on the host's completion or error notifications without routine polling. `task_id` only continues the child session; it is not a polling job ID. Background work is process-local, not restart-durable.
 
 </agent-role>
