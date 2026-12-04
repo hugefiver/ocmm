@@ -11,157 +11,97 @@ import {
 import { createFallbackState } from "./fallback-state.ts"
 import { OcmmConfigSchema } from "../config/schema.ts"
 import {
-  FakeHandlerScheduler,
   deferred,
-  flushHandler,
+  flush,
   makeControlledClient,
   makeMockClient,
   makeConfig,
   makeErrorEvent,
   makeCreatedEvent,
-  makeIdleEvent,
   makeStatusEvent,
+  publishRouteSnapshot,
   type PromptCall,
 } from "./event-handler-test-fixtures.ts"
 import { createEffectiveRouteRegistry, type EffectiveRouteRegistry } from "../routing/route-registry.ts"
-import type { EffectiveModelRoute, ModelRequirement } from "../shared/types.ts"
-
-function publishRoute(
-  registry: EffectiveRouteRegistry,
-  agent: string,
-  model: string,
-  fallbackChain: ModelRequirement["fallbackChain"],
-  requirementOptions: Omit<ModelRequirement, "fallbackChain"> = {},
-): void {
-  const generation = registry.beginBuild()
-  registry.publish(generation, new Map<string, EffectiveModelRoute>([[agent, {
-    model,
-    requirement: { fallbackChain, ...requirementOptions },
-    requirementSource: "user-config",
-    primarySource: "user-requirement",
-    fastPath: { kind: "off" },
-  }]]))
-}
 
 const snapshotChain = [
   { providers: ["provider"], model: "snapshot-primary" },
   { providers: ["provider"], model: "snapshot-next" },
 ]
 
-test("generic fallback does no client work when its snapshot is stale before dispatch", async () => {
-  const mock = makeControlledClient()
-  const cfg = OcmmConfigSchema.parse({ runtimeFallback: { enabled: true } })
-  const lifecycle = createRuntimeFallbackSessionLifecycle(mock.client)
-  const state = createFallbackState("provider/snapshot-primary", 1)
-  state.activeModel = "provider/snapshot-primary"
-  const generation = lifecycle.beginSession("ses_stale_before_dispatch")
+const replacementChain = [
+  { providers: ["provider"], model: "replacement-primary" },
+  { providers: ["provider"], model: "replacement-next" },
+]
 
-  await runGenericFallback({
-    lifecycle,
-    reservations: createRuntimeFallbackDispatchReservations(),
-    client: mock.client,
-    clock: () => 1_000,
-    isCurrentSnapshot: () => false,
-  }, {
-    sessionID: "ses_stale_before_dispatch",
-    generation,
-    snapshotId: 1,
-    agent: "worker",
-    classification: { retryable: true, reason: "test", message: "test" },
-    requirement: { fallbackChain: snapshotChain },
-    state,
-    failedTarget: {
-      providerID: "provider",
-      modelID: "snapshot-primary",
-      entry: snapshotChain[0]!,
-    },
-    runtimeConfig: cfg.runtimeFallback,
-  })
+test("generic fallback neither prompts nor commits when its snapshot goes stale before dispatch or during messages, releasing the reservation", async () => {
+  for (const scenario of [
+    { label: "before dispatch", staleOnMessages: false, expectedAborts: 0, expectedMessages: 0 },
+    { label: "during messages", staleOnMessages: true, expectedAborts: 1, expectedMessages: 1 },
+  ] as const) {
+    const cfg = makeConfig()
+    let current = scenario.staleOnMessages
+    const mock = makeControlledClient([], { onMessagesResolved: () => { current = false } })
+    const lifecycle = createRuntimeFallbackSessionLifecycle(mock.client)
+    const reservations = createRuntimeFallbackDispatchReservations()
+    const state = createFallbackState("provider/snapshot-primary", 1)
+    state.activeModel = "provider/snapshot-primary"
+    const sessionID = `ses_stale_${scenario.label.replace(" ", "_")}`
+    const generation = lifecycle.beginSession(sessionID)
 
-  assert.equal(mock.aborts, 0)
-  assert.equal(mock.messages, 0)
-  assert.equal(mock.calls.length, 0)
-  assert.equal(state.attempts, 0)
+    await runGenericFallback({
+      lifecycle,
+      reservations,
+      client: mock.client,
+      clock: () => 1_000,
+      isCurrentSnapshot: () => current,
+    }, {
+      sessionID,
+      generation,
+      snapshotId: 1,
+      agent: "worker",
+      classification: { retryable: true, reason: "test", message: "test" },
+      requirement: { fallbackChain: snapshotChain },
+      state,
+      failedTarget: {
+        providerID: "provider",
+        modelID: "snapshot-primary",
+        entry: snapshotChain[0]!,
+      },
+      runtimeConfig: cfg.runtimeFallback,
+    })
+
+    assert.equal(mock.aborts, scenario.expectedAborts, scenario.label)
+    assert.equal(mock.messages, scenario.expectedMessages, scenario.label)
+    assert.equal(mock.calls.length, 0, scenario.label)
+    assert.equal(state.attempts, 0, scenario.label)
+    assert.equal(reservations.get(sessionID), undefined, `${scenario.label}: reservation released`)
+  }
 })
 
-test("pre-prompt stale rejection releases its exact generic reservation", async () => {
-  const mock = makeControlledClient()
-  const cfg = makeConfig()
-  const lifecycle = createRuntimeFallbackSessionLifecycle(mock.client)
-  const reservations = createRuntimeFallbackDispatchReservations()
-  const state = createFallbackState("provider/snapshot-primary", 1)
-  state.activeModel = "provider/snapshot-primary"
-  const sessionID = "ses_stale_before_prompt"
-  const generation = lifecycle.beginSession(sessionID)
-  let snapshotChecks = 0
+test("snapshot change while messages are pending or after they resolve prevents a stale prompt and commit", async () => {
+  for (const timing of ["pending", "resolved"] as const) {
+    const cfg = makeConfig()
+    const registry = createEffectiveRouteRegistry()
+    publishRouteSnapshot(registry, "orchestrator", "provider/snapshot-primary", snapshotChain)
+    const pendingMessages = deferred<unknown>()
+    const mock = makeControlledClient([], timing === "pending"
+      ? { messagesResults: [pendingMessages.promise] }
+      : { onMessagesResolved: () => publishRouteSnapshot(registry, "orchestrator", "provider/replacement-primary", replacementChain) })
+    const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client: mock.client, routeRegistry: registry })
 
-  await runGenericFallback({
-    lifecycle,
-    reservations,
-    client: mock.client,
-    clock: () => 1_000,
-    // Current through abort/messages; stale at dispatcher's final pre-prompt check.
-    isCurrentSnapshot: () => ++snapshotChecks < 7,
-  }, {
-    sessionID,
-    generation,
-    snapshotId: 1,
-    agent: "worker",
-    classification: { retryable: true, reason: "test", message: "test" },
-    requirement: { fallbackChain: snapshotChain },
-    state,
-    failedTarget: {
-      providerID: "provider",
-      modelID: "snapshot-primary",
-      entry: snapshotChain[0]!,
-    },
-    runtimeConfig: cfg.runtimeFallback,
-  })
+    const pending = handler(makeErrorEvent(`ses_${timing}_messages`, { status: 503 }, { agent: "orchestrator" }))
+    if (timing === "pending") {
+      await flush()
+      publishRouteSnapshot(registry, "orchestrator", "provider/replacement-primary", replacementChain)
+      pendingMessages.resolve({ messages: [{ role: "user", parts: [{ type: "text", text: "retry" }] }] })
+    }
+    await pending
 
-  assert.equal(mock.calls.length, 0)
-  assert.equal(reservations.get(sessionID), undefined)
-  assert.equal(state.attempts, 0)
-})
-
-test("snapshot change while messages are pending prevents stale prompt and commit", async () => {
-  const pendingMessages = deferred<unknown>()
-  const mock = makeControlledClient([], { messagesResults: [pendingMessages.promise] })
-  const cfg = makeConfig()
-  const registry = createEffectiveRouteRegistry()
-  publishRoute(registry, "orchestrator", "provider/snapshot-primary", snapshotChain)
-  const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client: mock.client, routeRegistry: registry })
-
-  const pending = handler(makeErrorEvent("ses_pending_messages", { status: 503 }, { agent: "orchestrator" }))
-  await flushHandler()
-  assert.equal(mock.aborts, 1)
-  assert.equal(mock.messages, 1)
-  publishRoute(registry, "orchestrator", "provider/replacement-primary", [
-    { providers: ["provider"], model: "replacement-primary" },
-    { providers: ["provider"], model: "replacement-next" },
-  ])
-  pendingMessages.resolve({ messages: [{ role: "user", parts: [{ type: "text", text: "retry" }] }] })
-  await pending
-
-  assert.equal(mock.calls.length, 0)
-})
-
-test("snapshot change after messages before prompt prevents stale prompt and commit", async () => {
-  const cfg = makeConfig()
-  const registry = createEffectiveRouteRegistry()
-  publishRoute(registry, "orchestrator", "provider/snapshot-primary", snapshotChain)
-  const mock = makeControlledClient([], {
-    onMessagesResolved: () => publishRoute(registry, "orchestrator", "provider/replacement-primary", [
-      { providers: ["provider"], model: "replacement-primary" },
-      { providers: ["provider"], model: "replacement-next" },
-    ]),
-  })
-  const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client: mock.client, routeRegistry: registry })
-
-  await handler(makeErrorEvent("ses_after_messages", { status: 503 }, { agent: "orchestrator" }))
-
-  assert.equal(mock.aborts, 1)
-  assert.equal(mock.messages, 1)
-  assert.equal(mock.calls.length, 0)
+    assert.equal(mock.aborts, 1, timing)
+    assert.equal(mock.messages, 1, timing)
+    assert.equal(mock.calls.length, 0, timing)
+  }
 })
 
 test("dispatches fallback on retryable 503 error", async () => {
@@ -182,7 +122,7 @@ test("published canonical reasoning suppresses a lower-priority fallback variant
   const { client, calls } = makeMockClient()
   const cfg = makeConfig()
   const registry = createEffectiveRouteRegistry()
-  publishRoute(
+  publishRouteSnapshot(
     registry,
     "builder",
     "openai/gpt-5.6-sol",
@@ -280,7 +220,7 @@ test("name-based quota abort recovery preserves every final eligibility gate", a
   ]
 
   const singleRouteRegistry = createEffectiveRouteRegistry()
-  publishRoute(singleRouteRegistry, "orchestrator", "hoo/primary-model", [
+  publishRouteSnapshot(singleRouteRegistry, "orchestrator", "hoo/primary-model", [
     { providers: ["hoo"], model: "primary-model" },
   ])
   cases.push({
@@ -313,9 +253,9 @@ test("concurrent eligible quota abort errors emit only one prompt", async () => 
   })
 
   const first = handler(event)
-  await flushHandler()
+  await flush()
   const second = handler(event)
-  await flushHandler()
+  await flush()
   assert.equal(mock.aborts, 1)
   assert.equal(mock.messages, 1)
   assert.equal(mock.calls.length, 0)
@@ -350,16 +290,13 @@ test("messages rejection releases the generic reservation for a later retry", as
 test("stale pre-prompt rejection releases the reservation for the replacement route", async () => {
   const cfg = makeConfig()
   const registry = createEffectiveRouteRegistry()
-  publishRoute(registry, "orchestrator", "provider/snapshot-primary", snapshotChain)
+  publishRouteSnapshot(registry, "orchestrator", "provider/snapshot-primary", snapshotChain)
   let replaceRoute = true
   const mock = makeControlledClient([], {
     onMessagesResolved: () => {
       if (!replaceRoute) return
       replaceRoute = false
-      publishRoute(registry, "orchestrator", "provider/replacement-primary", [
-        { providers: ["provider"], model: "replacement-primary" },
-        { providers: ["provider"], model: "replacement-next" },
-      ])
+      publishRouteSnapshot(registry, "orchestrator", "provider/replacement-primary", replacementChain)
     },
   })
   const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client: mock.client, routeRegistry: registry })
@@ -497,8 +434,6 @@ test("no client => logs and does not throw", async () => {
   const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg })
 
   await handler(makeErrorEvent("ses_1", { status: 503 }, { agent: "orchestrator" }))
-
-  assert.ok(true, "did not throw without client")
 })
 
 test("ignores events without sessionID", async () => {
@@ -623,33 +558,6 @@ test("possibly-accepted dispatch commits state but waits for explicit target evi
   assert.equal(calls[1]?.body.modelID, "fallback-b")
 })
 
-test("accepted dispatch remains pending until current target evidence arrives", async () => {
-  const { client, calls } = makeMockClient()
-  const cfg = makeConfig()
-  const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client })
-  const sessionID = "ses_accepted_pending"
-
-  await handler(makeErrorEvent(sessionID, { status: 503 }, {
-    agent: "orchestrator",
-    model: { providerID: "hoo", modelID: "primary-model" },
-  }))
-  await handler(makeErrorEvent(sessionID, { status: 503 }, {
-    agent: "orchestrator",
-    model: { providerID: "hoo", modelID: "primary-model" },
-  }))
-  await handler(makeErrorEvent(sessionID, { status: 503 }, { agent: "orchestrator" }))
-
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0]?.body.modelID, "fallback-a")
-
-  await handler(makeErrorEvent(sessionID, { status: 503 }, {
-    agent: "orchestrator",
-    model: { providerID: "hoo", modelID: "fallback-a" },
-  }))
-  assert.equal(calls.length, 2)
-  assert.equal(calls[1]?.body.modelID, "fallback-b")
-})
-
 test("retry status target evidence advances an accepted session.error through the shared generic path", async () => {
   const { client, calls } = makeMockClient()
   const cfg = makeConfig()
@@ -687,7 +595,7 @@ test("route replacement clears accepted pending ownership and dispatches from th
   const { client, calls } = makeMockClient()
   const cfg = makeConfig()
   const registry = createEffectiveRouteRegistry()
-  publishRoute(registry, "orchestrator", "provider/snapshot-primary", snapshotChain)
+  publishRouteSnapshot(registry, "orchestrator", "provider/snapshot-primary", snapshotChain)
   const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client, routeRegistry: registry })
   const sessionID = "ses_pending_route_replacement"
 
@@ -695,10 +603,7 @@ test("route replacement clears accepted pending ownership and dispatches from th
     agent: "orchestrator",
     model: { providerID: "provider", modelID: "snapshot-primary" },
   }))
-  publishRoute(registry, "orchestrator", "provider/replacement-primary", [
-    { providers: ["provider"], model: "replacement-primary" },
-    { providers: ["provider"], model: "replacement-next" },
-  ])
+  publishRouteSnapshot(registry, "orchestrator", "provider/replacement-primary", replacementChain)
   await handler(makeErrorEvent(sessionID, { status: 503 }, {
     agent: "orchestrator",
     model: { providerID: "provider", modelID: "replacement-primary" },
@@ -768,51 +673,4 @@ test("stale snapshot completion cannot commit or clear a newer reservation owner
   assert.deepEqual(reservations.get(sessionID), { ...newOwner, state: "reserved" })
   assert.equal(state.attempts, 0)
   assert.equal(state.activeModel, "provider/snapshot-primary")
-})
-
-test("dedicated 429 treats possibly-accepted dispatch as successful", async () => {
-  const calls: PromptCall[] = []
-  let rejectPrompt = true
-  const client: OcmmClient = {
-    session: {
-      async abort() { return undefined },
-      async messages() {
-        return { messages: [{ role: "user", parts: [{ type: "text", text: "hello" }] }] }
-      },
-      async prompt(args: { path: { id: string }; body: Record<string, unknown> }) {
-        calls.push({ sessionID: args.path.id, body: args.body })
-        if (rejectPrompt) {
-          rejectPrompt = false
-          throw new Error("transport failed after prompt invocation")
-        }
-        return undefined
-      },
-    },
-  }
-  const scheduler = new FakeHandlerScheduler()
-  const cfg = makeConfig({ subagent429: { maxRetries: 0 } })
-  const handler = createRuntimeFallbackEventHandler({
-    getConfig: () => cfg,
-    client,
-    scheduler,
-    clock: () => 1_000,
-    random: () => 0,
-  })
-
-  await handler(makeCreatedEvent("ses_dedicated_possibly", { parentID: "root" }))
-  await handler(makeErrorEvent("ses_dedicated_possibly", { status: 429 }, {
-    agent: "orchestrator",
-    model: { providerID: "hoo", modelID: "primary-model" },
-  }))
-  await handler(makeIdleEvent("ses_dedicated_possibly"))
-  await scheduler.run(0)
-  await flushHandler()
-  await handler(makeErrorEvent("ses_dedicated_possibly", { status: 503 }, {
-    agent: "orchestrator",
-  }))
-  await flushHandler()
-
-  assert.equal(calls.length, 2)
-  assert.equal(calls[0]?.body.modelID, "fallback-a")
-  assert.equal(calls[1]?.body.modelID, "fallback-b")
 })

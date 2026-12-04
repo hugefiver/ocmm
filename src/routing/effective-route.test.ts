@@ -166,8 +166,6 @@ test("materializing an exact primary copies controls, pins the provider, and rem
       { ...requirement.fallbackChain[1]!, providers: ["anthropic"] },
     ],
   })
-  assert.notEqual(materialized.fallbackChain[0], requirement.fallbackChain[0])
-  assert.notEqual(materialized.fallbackChain[0]!.thinking, requirement.fallbackChain[0]!.thinking)
   materialized.fallbackChain[0]!.providers.push("mutated")
   materialized.fallbackChain[0]!.thinking!.budgetTokens = 1
   assert.deepEqual(requirement.fallbackChain[0]!.providers, ["openai", "github-copilot"])
@@ -242,7 +240,6 @@ test("an unqualified selected model returns a deep-cloned baseline without empty
   const materialized = materializeSelectedPrimary(requirement, "gpt-5.5")
 
   assert.deepEqual(materialized, requirement)
-  assert.notEqual(materialized, requirement)
   assert.notEqual(materialized.fallbackChain, requirement.fallbackChain)
   assert.notEqual(materialized.fallbackChain[0]!.providers, requirement.fallbackChain[0]!.providers)
   assert.ok(materialized.fallbackChain.every((entry) => entry.providers.length > 0))

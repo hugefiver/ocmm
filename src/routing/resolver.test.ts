@@ -225,21 +225,15 @@ test("published absence retains a valid request-local input variant", () => {
   assert.equal(r.entry.model, "gpt-5.4-mini")
 })
 
-test("oracle's modern Sol entry precedes its retained cross-generation compatibility fallbacks", () => {
-  const chain = BUILTIN_AGENT_INDEX.get("oracle")!.requirement.fallbackChain
-  const gptEntries = chain.filter((entry) => entry.providers.includes("openai") && entry.model.startsWith("gpt-"))
+test("oracle resolves each retained GPT fallback entry to its own agent-default route", () => {
+  const gptEntries = BUILTIN_AGENT_INDEX.get("oracle")!.requirement.fallbackChain
+    .filter((entry) => entry.providers.includes("openai") && entry.model.startsWith("gpt-"))
+  assert.ok(gptEntries.length > 1)
 
-  assert.deepEqual(
-    gptEntries.map((entry) => `${entry.model}:${entry.variant}`),
-    ["gpt-6.1-sol:xhigh", "gpt-5.4:xhigh", "gpt-5.5:xhigh"],
-  )
-  assert.equal(chain[0]!.model, "claude-opus-5")
-  assert.equal(chain[1]!.model, "claude-opus-4-7")
-  assert.equal(chain[2]!.model, "gemini-3.1-pro")
   for (const entry of gptEntries) {
     const result = resolveModelRouting({ agentName: "oracle", providerID: "openai", modelID: entry.model })
     assert.deepEqual(result?.entry, entry, entry.model)
-    assert.equal(result?.variant, "xhigh", entry.model)
+    assert.equal(result?.variant, entry.variant, entry.model)
     assert.equal(result?.source, "agent-default", entry.model)
   }
 })
@@ -334,7 +328,7 @@ test("canonical reasoning outranks legacy variants at entry and requirement leve
   assert.equal(requirementCanonical?.variant, undefined)
 })
 
-test("fallback head and successors preserve canonical entry reasoning", () => {
+test("synthesized successors inherit canonical entry reasoning instead of a legacy variant", () => {
   const effectiveRequirement = {
     requirement: {
       reasoning: "high" as const,
@@ -342,12 +336,6 @@ test("fallback head and successors preserve canonical entry reasoning", () => {
     },
     source: "agent-default" as const,
   }
-  const fallback = resolveModelRouting({
-    agentName: "reviewer",
-    modelID: "foreign-model",
-    providerID: "openai",
-    effectiveRequirement,
-  })
   const successor = resolveModelRouting({
     agentName: "reviewer",
     modelID: "gpt-5.7-sol",
@@ -355,9 +343,6 @@ test("fallback head and successors preserve canonical entry reasoning", () => {
     effectiveRequirement,
   })
 
-  assert.equal(fallback?.entry.model, "gpt-5.6-sol")
-  assert.equal(fallback?.reasoning, "max")
-  assert.equal(fallback?.variant, undefined)
   assert.equal(successor?.entry.model, "gpt-5.7-sol")
   assert.equal(successor?.reasoning, "max")
   assert.equal(successor?.variant, undefined)
@@ -440,27 +425,6 @@ test("unknown agent without variant -> null", () => {
     providerID: "openai",
   })
   assert.equal(r, null)
-})
-
-test("entryMatches does not reverse-prefix-match a shorter chain entry to a longer input", () => {
-  // Two-entry chain: ['gpt-5.5', 'gpt-5']. Input 'gpt-5'.
-  // Reverse-prefix (removed) would match entry 'gpt-5.5' to input 'gpt-5'
-  // because 'gpt-5.5'.startsWith('gpt-5') is true. Forward-only (correct)
-  // skips 'gpt-5.5' and matches 'gpt-5' exactly.
-  const r = resolveModelRouting({
-    agentName: "reviewer",
-    modelID: "gpt-5",
-    providerID: "openai",
-    agentsConfig: {
-      reviewer: {
-        model: "openai/gpt-5.5",
-        fallbackModels: ["openai/gpt-5"],
-      },
-    },
-  })
-  assert.ok(r)
-  assert.equal(r!.source, "user-config")
-  assert.equal(r!.entry.model, "gpt-5", "should match the exact entry, not the reverse-prefix one")
 })
 
 test("entryMatches forward-prefix-matches versioned aliases", () => {

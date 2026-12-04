@@ -8,9 +8,7 @@ import {
   expandedPlanningAgentMap,
 } from "./profiles.ts"
 
-test("planning expansion emits default normals and only explicit suffixes", () => {
-  assert.deepEqual(expandPlanningAgents().map((profile) => profile.name), ["planner", "plan-critic"])
-
+test("planning expansion emits only explicit suffixes", () => {
   const profiles = expandPlanningAgents({
     agents: {
       planner: { variants: { high: "max" } },

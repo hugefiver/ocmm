@@ -64,7 +64,6 @@ test("executeSkillMcpTool filters returned content with grep", async () => {
 test("createSkillMcpTool returns structural OpenCode tool definition", async () => {
   const tool = createSkillMcpTool(fakeManager(async () => "configured"))
 
-  assert.equal(typeof tool.description, "string")
   assert.equal(typeof tool.args.mcp_name.parse, "function")
   assert.equal(await tool.execute({ mcp_name: "docs", prompt_name: "summarize" }, {}), "configured")
 })

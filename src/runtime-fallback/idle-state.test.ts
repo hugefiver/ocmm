@@ -5,7 +5,6 @@ import {
   beginIdleSession,
   clearSession,
   createIdleContinuationState,
-  DEFAULT_CONTINUATION_PROMPT,
   getSessionData,
   invalidateIdleSession,
   isIdleContinuationEnabled,
@@ -209,9 +208,4 @@ test("old releases cannot remove newer same-generation or replacement-generation
   assert.equal(replacementGeneration.isCurrent(), true)
   assert.equal(acquireIdleContinuationLease(s, "ses_2"), undefined)
   replacementGeneration.release()
-})
-
-test("DEFAULT_CONTINUATION_PROMPT is non-empty string", () => {
-  assert.equal(typeof DEFAULT_CONTINUATION_PROMPT, "string")
-  assert.ok(DEFAULT_CONTINUATION_PROMPT.length > 0)
 })

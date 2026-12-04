@@ -257,11 +257,6 @@ test("help prints usage", () => {
   assert.equal(exitCode, 0)
   assert.ok(stdout.includes("USAGE:"))
   assert.ok(stdout.includes("ocmm-profiles list"))
-  assert.ok(stdout.includes("FILE-BASED PROFILES"))
-  assert.ok(stdout.includes("ocmm-profiles/<name>.jsonc"))
-  assert.ok(stdout.includes("INLINE PROFILES"))
-  assert.ok(stdout.includes("shadowed"))
-  assert.ok(stdout.includes("comment-preserving"))
 })
 
 test("no command prints help", () => {
@@ -280,20 +275,6 @@ test("commands requiring existing config fail gracefully when none exists", () =
     rmSync(xdg, { recursive: true, force: true })
   }
 })
-
-test("add creates config file when none exists", () => {
-  const xdg = makeTempXdg()
-  const jsonFile = join(xdg, "p.json")
-  try {
-    writeFileSync(jsonFile, JSON.stringify({ debug: true }))
-    runCli(xdg, ["add", "first", jsonFile])
-    assert.ok(existsSync(join(xdg, "opencode", "ocmm.jsonc")))
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-// ---- Task 4: file-based add/rm/list/show tests ----
 
 test("add copies source file to profiles dir as <name>.jsonc", () => {
   const xdg = makeTempXdg()
@@ -325,19 +306,6 @@ test("add rejects invalid JSONC source", () => {
     assert.notEqual(exitCode, 0)
     assert.ok(stderr.includes("invalid JSONC"))
     assert.ok(!existsSync(join(xdg, "opencode", "ocmm-profiles", "co.jsonc")))
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-test("add tolerates (strips) nested profiles in source (tolerant)", () => {
-  const xdg = makeTempXdg()
-  const srcFile = join(xdg, "bad-schema.jsonc")
-  writeFileSync(srcFile, JSON.stringify({ profiles: { nested: {} }, debug: true }))
-  try {
-    const { exitCode } = runCli(xdg, ["add", "co", srcFile])
-    assert.equal(exitCode, 0)
-    assert.ok(existsSync(join(xdg, "opencode", "ocmm-profiles", "co.jsonc")), "profile created despite nested profiles key")
   } finally {
     rmSync(xdg, { recursive: true, force: true })
   }

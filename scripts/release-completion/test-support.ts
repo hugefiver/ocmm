@@ -12,8 +12,8 @@ import {
   type CliRuntime,
   type HttpClient,
   type ReleaseCompletionReceipt,
-} from "../scripts/check-release-completion.ts"
-import { ocmmLspPlatformPackages } from "./shared/ocmm-lsp-binary.ts"
+} from "../check-release-completion.ts"
+import { ocmmLspPlatformPackages } from "../../src/shared/ocmm-lsp-binary.ts"
 
 export function lspPlatformPackagesFixture() {
   return ocmmLspPlatformPackages()

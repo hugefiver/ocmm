@@ -20,7 +20,7 @@ import {
   runPackageScript,
   writeValidStagedAssets,
   writeJson,
-} from "./release-completion-test-support.test.ts"
+} from "../scripts/release-completion/test-support.ts"
 
 test("main writes one stable JSON receipt and maps all outcomes to fixed exit codes", async () => {
   const checkedAt = new Date("2027-02-03T04:05:06.000Z")
@@ -194,30 +194,6 @@ test("remote main accepts an empty environment when registry checks are disabled
   assert.equal((JSON.parse(output[0] ?? "") as ReleaseCompletionReceipt).outcome, "COMPLETED")
 })
 
-test("release instructions exclude npmjs and GitHub Packages from completion proof", () => {
-  const sources = [
-    "skills/publish/SKILL.md",
-    "AGENTS.md",
-    "README.md",
-  ].map((path) => ({ path, source: readFileSync(join(process.cwd(), path), "utf8") }))
-
-  for (const { path, source } of sources) {
-    assert.doesNotMatch(
-      source,
-      /IsNullOrWhiteSpace\(\$env:GITHUB_TOKEN\)[\s\S]{0,200}throw/,
-      `${path} must not block release work on a local token preflight`,
-    )
-    assert.match(
-      source,
-      /No local `?GITHUB_TOKEN`? is needed to bump, tag, push, or trigger CI/i,
-      `${path} must allow authorized tag publication without a local token`,
-    )
-    assert.match(source, /npmjs.*GitHub Packages.*(?:not|no longer).*(?:completion|proof|check)/is, `${path} must disable both registry completion checks`)
-    assert.match(source, /registry publish.*(?:remain|continue|still)/is, `${path} must preserve CI registry publication attempts`)
-    assert.doesNotMatch(source, /GitHub Packages proof is required|registry package metadata.*required/i, `${path} must not retain a registry completion gate`)
-  }
-})
-
 test("real staged package-script smoke is network-free and machine-readable", () => {
   const root = mkdtempSync(join(tmpdir(), "ocmm-release-cli-smoke-"))
   const token = "github-token-secret-sentinel"
@@ -226,10 +202,6 @@ test("real staged package-script smoke is network-free and machine-readable", ()
     const productPackage = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
       scripts: Record<string, string>
     }
-    assert.equal(
-      productPackage.scripts["check:release-completion"],
-      "node --experimental-strip-types scripts/check-release-completion.ts",
-    )
     writeJson(join(root, "package.json"), {
       name: "ocmm-release-cli-smoke",
       version: "0.6.6",

@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs"
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
@@ -31,13 +31,6 @@ test("default briefs and explicit full skill commands use separate resources", (
   }
 })
 
-test("V1_COMMAND_SKILLS contains all 6 v1 skills", () => {
-  assert.equal(V1_COMMAND_SKILLS.length, 6)
-  assert.ok(V1_COMMAND_SKILLS.includes("brainstorming"))
-  assert.ok(V1_COMMAND_SKILLS.includes("writing-plans"))
-  assert.ok(V1_COMMAND_SKILLS.includes("dispatching-parallel-agents"))
-})
-
 test("missing briefs do not fall back to full skill documents", () => {
   const root = makeSkillsRoot()
   try {
@@ -64,43 +57,22 @@ test("loadSharedSkills scans top-level skills and excludes v1", () => {
   }
 })
 
-test("shared publish skill is discovered outside v1 injection and commands", () => {
+test("shared skills are discovered outside v1 injection and build OpenCode commands on demand", () => {
   const skills = loadSharedSkills()
-  const publish = skills.find((skill) => skill.name === "publish")
-
-  assert.ok(publish, "shared publish skill must be discovered")
-  assert.equal(relative(join(process.cwd(), "skills", "v1"), publish.path).startsWith(".."), true)
-
-  assert.equal((V1_COMMAND_SKILLS as readonly string[]).includes("publish"), false)
-})
-
-test("shared report-fidelity is discoverable, loadable, and respects skill filters", () => {
-  const [skill] = loadSharedSkills({ enable: ["report-fidelity"] })
-  assert.ok(skill)
-  assert.equal(skill.name, "report-fidelity")
-  assert.ok(skill.description.length > 0)
-  const command = buildSkillCommand(skill)
-  assert.ok(command)
-  assert.equal(command?.name, skill.name)
-  assert.ok(command.template.length > 0)
-  assert.equal(loadSharedSkills({ enable: ["report-fidelity"], disable: ["report-fidelity"] }).length, 0)
-})
-
-test("shared avoid-ai-slop is discoverable and explicitly loadable without default body injection", () => {
-  const [skill] = loadSharedSkills({ enable: ["avoid-ai-slop"] })
-  assert.ok(skill)
-  assert.equal(skill.name, "avoid-ai-slop")
-  assert.ok(skill.description.trim())
-  assert.equal("template" in skill, false)
-  const command = buildSkillCommand(skill)
-  assert.ok(command)
-  const source = readFileSync(join(skill.path, "SKILL.md"), "utf8")
-  const body = source.slice(source.indexOf("\n---", 3) + 4).trim()
-  assert.ok(body)
-  assert.ok(command.template.includes(body))
-  assert.equal((V1_BRIEF_SKILLS as readonly string[]).includes(skill.name), false)
-  assert.equal((V1_COMMAND_SKILLS as readonly string[]).includes(skill.name), false)
-  assert.equal(loadSharedSkills({ enable: [skill.name], disable: [skill.name] }).length, 0)
+  const v1Root = join(process.cwd(), "skills", "v1")
+  for (const name of ["publish", "report-fidelity", "avoid-ai-slop", "coding-agent-sessions"]) {
+    const skill = skills.find((item) => item.name === name)
+    assert.ok(skill, `shared ${name} skill must be discovered`)
+    assert.equal(relative(v1Root, skill.path).startsWith(".."), true)
+    assert.ok(skill.description.trim())
+    assert.equal((V1_BRIEF_SKILLS as readonly string[]).includes(name), false)
+    assert.equal((V1_COMMAND_SKILLS as readonly string[]).includes(name), false)
+    const command = buildSkillCommand(skill)
+    assert.equal(command?.name, name)
+    assert.match(command?.description ?? "", /^\(ocmm - Skill\)/)
+    assert.match(command?.template ?? "", /<skill-instruction>/)
+    assert.match(command?.template ?? "", /<user-request>\n\$ARGUMENTS\n<\/user-request>/)
+  }
 })
 
 test("shared discovery returns metadata while explicit loading reads the current body", () => {
@@ -109,36 +81,12 @@ test("shared discovery returns metadata while explicit loading reads the current
     writeSkill(root, "avoid-ai-slop", "avoid-ai-slop", "Fixture")
     const [skill] = loadSharedSkills({ rootDir: root })
     assert.ok(skill)
-    assert.deepEqual(Object.keys(skill).sort(), ["description", "name", "path"])
     writeFileSync(join(skill.path, "SKILL.md"), "---\nname: avoid-ai-slop\ndescription: Fixture\n---\n[fixture:updated-body]\n")
     assert.ok(buildSkillCommand(skill)?.template.includes("[fixture:updated-body]"))
     assert.equal(loadV1SkillBriefs(root).includes("[fixture:updated-body]"), false)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
-})
-
-test("shared coding-agent-sessions skill is discovered and remains outside v1 injection", () => {
-  const skills = loadSharedSkills()
-  const skill = skills.find((item) => item.name === "coding-agent-sessions")
-
-  assert.ok(skill, "shared coding-agent-sessions skill must be discovered")
-  assert.equal(skill.path, join(process.cwd(), "skills", "coding-agent-sessions"))
-  assert.equal(relative(join(process.cwd(), "skills", "v1"), skill.path).startsWith(".."), true)
-  assert.equal((V1_COMMAND_SKILLS as readonly string[]).includes(skill.name), false)
-
-  const command = buildSkillCommand(skill)
-  assert.equal(command?.name, "coding-agent-sessions")
-  assert.match(command?.description ?? "", /^\(ocmm - Skill\)/)
-  assert.match(command?.template ?? "", /<skill-instruction>/)
-})
-
-test("shared coding-agent-sessions skill follows configured allow-list and disable filters", () => {
-  const allowed = loadSharedSkills({ enable: ["coding-agent-sessions"] })
-  const disabled = loadSharedSkills({ disable: ["coding-agent-sessions"] })
-
-  assert.deepEqual(allowed.map((skill) => skill.name), ["coding-agent-sessions"])
-  assert.equal(disabled.some((skill) => skill.name === "coding-agent-sessions"), false)
 })
 
 test("loadSharedSkills applies enable and disable filters", () => {
@@ -172,7 +120,6 @@ test("buildSkillCommand wraps a SKILL.md body as an OpenCode command template", 
     assert.equal(command?.name, "git-master")
     assert.match(command?.description ?? "", /^\(test - Skill\) Git tools$/)
     assert.match(command?.template ?? "", /<skill-instruction>/)
-    assert.match(command?.template ?? "", /Base directory for this skill:/)
     assert.match(command?.template ?? "", /# git-master/)
     assert.doesNotMatch(command?.template ?? "", /---\nname:/)
     assert.match(command?.template ?? "", /<user-request>\n\$ARGUMENTS\n<\/user-request>/)

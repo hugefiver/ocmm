@@ -4,7 +4,9 @@ import type { OcmmClient } from "./dispatcher.ts"
 import type { Subagent429Scheduler } from "./subagent-429-controller.ts"
 import { OcmmConfigSchema } from "../config/schema.ts"
 import type { EffectiveRouteRegistry } from "../routing/route-registry.ts"
-import type { EffectiveModelRoute } from "../shared/types.ts"
+import type { EffectiveModelRoute, ModelRequirement } from "../shared/types.ts"
+import { createRuntimeFallbackEventHandler } from "./event-handler.ts"
+import type { IdleContinuationState } from "./idle-state.ts"
 
 export type PromptCall = {
   sessionID: string
@@ -83,25 +85,25 @@ export function makeStatusEvent(
   }
 }
 
-export type ScheduledHandlerTask = {
+export type ScheduledTask = {
   delayMs: number
   run: () => Promise<void>
   cancelled: boolean
 }
 
-export class FakeHandlerScheduler implements Subagent429Scheduler {
-  readonly tasks: ScheduledHandlerTask[] = []
+export class FakeScheduler implements Subagent429Scheduler {
+  readonly tasks: ScheduledTask[] = []
 
   schedule(delayMs: number, run: () => Promise<void>): () => void {
-    const task: ScheduledHandlerTask = { delayMs, run, cancelled: false }
+    const task: ScheduledTask = { delayMs, run, cancelled: false }
     this.tasks.push(task)
     return () => { task.cancelled = true }
   }
 
-  async run(index: number): Promise<void> {
+  async run(index: number, includeCancelled = false): Promise<void> {
     const task = this.tasks[index]
     assert.ok(task, `missing scheduled task ${index}`)
-    if (!task.cancelled) await task.run()
+    if (!task.cancelled || includeCancelled) await task.run()
   }
 }
 
@@ -119,7 +121,7 @@ export function deferred<T>(): {
   return { promise, resolve, reject }
 }
 
-export async function flushHandler(): Promise<void> {
+export async function flush(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve))
   await Promise.resolve()
 }
@@ -143,15 +145,18 @@ export function standardHandlerChain() {
   ]
 }
 
-export function publishWorkerRouteSnapshot(
+export function publishRouteSnapshot(
   registry: EffectiveRouteRegistry,
-  chain: EffectiveModelRoute["requirement"]["fallbackChain"] = standardHandlerChain(),
+  agent: string,
+  model: string,
+  fallbackChain: ModelRequirement["fallbackChain"],
+  requirementOptions: Omit<ModelRequirement, "fallbackChain"> = {},
 ): number {
   const generation = registry.beginBuild()
   const routes = new Map<string, EffectiveModelRoute>([
-    ["worker", {
-      model: "provider-a/primary",
-      requirement: { fallbackChain: chain },
+    [agent, {
+      model,
+      requirement: { fallbackChain, ...requirementOptions },
       requirementSource: "user-config",
       primarySource: "user-requirement",
       fastPath: { kind: "off" },
@@ -159,6 +164,20 @@ export function publishWorkerRouteSnapshot(
   ])
   assert.equal(registry.publish(generation, routes), true)
   return registry.snapshot().snapshotId
+}
+
+export const unfinishedTodoMessages = {
+  data: [{
+    role: "assistant",
+    parts: [{
+      type: "tool-invocation",
+      toolInvocation: {
+        state: "result",
+        toolName: "todowrite",
+        args: { todos: [{ content: "continue", status: "pending" }] },
+      },
+    }],
+  }],
 }
 
 export type ControlledClientPhases = {
@@ -216,4 +235,34 @@ export function dispatchedModels(calls: PromptCall[]): string[] {
   return calls
     .filter((call) => typeof call.body.modelID === "string")
     .map((call) => `${call.body.providerID as string}/${call.body.modelID as string}`)
+}
+
+export function makeDedicatedHandler(
+  options: {
+    runtimeFallback?: Record<string, unknown>
+    chain?: Array<{ providers: string[]; model: string; variant?: "low" | "medium" | "high" }>
+    requirementOptions?: Record<string, unknown>
+    routeRegistry?: EffectiveRouteRegistry
+    promptResults?: Promise<unknown>[]
+    phases?: ControlledClientPhases
+    idleState?: IdleContinuationState
+  } = {},
+) {
+  const scheduler = new FakeScheduler()
+  const mock = makeControlledClient(options.promptResults, options.phases)
+  const cfg = makeHandlerConfig(
+    options.chain ?? standardHandlerChain(),
+    options.runtimeFallback,
+    options.requirementOptions,
+  )
+  const handler = createRuntimeFallbackEventHandler({
+    getConfig: () => cfg,
+    client: mock.client,
+    scheduler,
+    clock: () => 1_000,
+    random: () => 0,
+    ...(options.routeRegistry === undefined ? {} : { routeRegistry: options.routeRegistry }),
+    ...(options.idleState === undefined ? {} : { idleState: options.idleState }),
+  })
+  return { handler, scheduler, mock, cfg }
 }

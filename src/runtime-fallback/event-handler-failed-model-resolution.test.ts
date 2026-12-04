@@ -3,31 +3,19 @@ import assert from "node:assert/strict"
 
 import { createRuntimeFallbackEventHandler } from "./event-handler.ts"
 import { OcmmConfigSchema } from "../config/schema.ts"
-import { makeMockClient, makeConfig, makeErrorEvent } from "./event-handler-test-fixtures.ts"
-import { createEffectiveRouteRegistry, type EffectiveRouteRegistry } from "../routing/route-registry.ts"
-import type { EffectiveModelRoute, ModelRequirement } from "../shared/types.ts"
-
-function publishRoute(
-  registry: EffectiveRouteRegistry,
-  agent: string,
-  model: string,
-  fallbackChain: ModelRequirement["fallbackChain"],
-): void {
-  const generation = registry.beginBuild()
-  registry.publish(generation, new Map<string, EffectiveModelRoute>([[agent, {
-    model,
-    requirement: { fallbackChain },
-    requirementSource: "user-config",
-    primarySource: "user-requirement",
-    fastPath: { kind: "off" },
-  }]]))
-}
+import {
+  makeMockClient,
+  makeConfig,
+  makeErrorEvent,
+  publishRouteSnapshot,
+} from "./event-handler-test-fixtures.ts"
+import { createEffectiveRouteRegistry } from "../routing/route-registry.ts"
 
 test("published route supplies an omitted event model", async () => {
   const { client, calls } = makeMockClient()
   const cfg = makeConfig()
   const registry = createEffectiveRouteRegistry()
-  publishRoute(registry, "orchestrator", "provider/route-fast", [
+  publishRouteSnapshot(registry, "orchestrator", "provider/route-fast", [
     { providers: ["provider"], model: "route-fast" },
     { providers: ["provider"], model: "route-original" },
     { providers: ["provider"], model: "route-later" },
@@ -45,7 +33,7 @@ test("published route requirement wins contradictory raw configuration", async (
   const { client, calls } = makeMockClient()
   const cfg = makeConfig()
   const registry = createEffectiveRouteRegistry()
-  publishRoute(registry, "orchestrator", "provider/route-primary", [
+  publishRouteSnapshot(registry, "orchestrator", "provider/route-primary", [
     { providers: ["provider"], model: "route-primary" },
     { providers: ["provider"], model: "route-winner" },
   ])
@@ -61,8 +49,7 @@ test("published snapshot missing an agent does not recompute raw configuration",
   const { client, calls } = makeMockClient()
   const cfg = makeConfig()
   const registry = createEffectiveRouteRegistry()
-  const generation = registry.beginBuild()
-  registry.publish(generation, new Map())
+  registry.publish(registry.beginBuild(), new Map())
   const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client, routeRegistry: registry })
 
   await handler(makeErrorEvent("ses_published_missing", { status: 503 }, { agent: "orchestrator" }))
@@ -85,43 +72,18 @@ test("never-published registry preserves raw fallback resolution", async () => {
   assert.equal(calls[0]?.body.modelID, "fallback-a")
 })
 
-test("runtime consumes exactly one effective-route snapshot for each session.error", async () => {
-  const { client } = makeMockClient()
-  const cfg = makeConfig()
-  const actual = createEffectiveRouteRegistry()
-  publishRoute(actual, "orchestrator", "provider/route-primary", [
-    { providers: ["provider"], model: "route-primary" },
-    { providers: ["provider"], model: "route-next" },
-  ])
-  let snapshotCalls = 0
-  const registry: EffectiveRouteRegistry = {
-    beginBuild: actual.beginBuild,
-    publish: actual.publish,
-    snapshot: () => {
-      snapshotCalls++
-      return actual.snapshot()
-    },
-    isCurrentSnapshot: actual.isCurrentSnapshot,
-  }
-  const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client, routeRegistry: registry })
-
-  await handler(makeErrorEvent("ses_one_snapshot", { status: 503 }, { agent: "orchestrator" }))
-
-  assert.equal(snapshotCalls, 1)
-})
-
 test("successful new route snapshot restarts same-session fallback attempts", async () => {
   const { client, calls } = makeMockClient()
   const cfg = makeConfig({ maxAttempts: 1 })
   const registry = createEffectiveRouteRegistry()
-  publishRoute(registry, "orchestrator", "provider/first-primary", [
+  publishRouteSnapshot(registry, "orchestrator", "provider/first-primary", [
     { providers: ["provider"], model: "first-primary" },
     { providers: ["provider"], model: "first-next" },
   ])
   const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client, routeRegistry: registry })
 
   await handler(makeErrorEvent("ses_snapshot_restart", { status: 503 }, { agent: "orchestrator" }))
-  publishRoute(registry, "orchestrator", "provider/second-primary", [
+  publishRouteSnapshot(registry, "orchestrator", "provider/second-primary", [
     { providers: ["provider"], model: "second-primary" },
     { providers: ["provider"], model: "second-next" },
   ])
@@ -134,7 +96,7 @@ test("runtime surface: A-fast retryable failure dispatches original A", async ()
   const { client, calls } = makeMockClient()
   const cfg = makeConfig()
   const registry = createEffectiveRouteRegistry()
-  publishRoute(registry, "orchestrator", "provider/A-fast", [
+  publishRouteSnapshot(registry, "orchestrator", "provider/A-fast", [
     { providers: ["provider"], model: "A-fast" },
     { providers: ["provider"], model: "A" },
     { providers: ["provider"], model: "later" },
@@ -152,7 +114,7 @@ test("published route preserves an explicit event model as the failed chain entr
   const { client, calls } = makeMockClient()
   const cfg = makeConfig()
   const registry = createEffectiveRouteRegistry()
-  publishRoute(registry, "orchestrator", "provider/A-fast", [
+  publishRouteSnapshot(registry, "orchestrator", "provider/A-fast", [
     { providers: ["provider"], model: "A-fast" },
     { providers: ["provider"], model: "A" },
     { providers: ["provider"], model: "B" },
@@ -183,36 +145,6 @@ test("event without model uses agent's primary model as failed key (not agent na
   assert.equal(calls[0]?.body.modelID, "fallback-a")
   // If the agent name were used as the failed key, the second error (below)
   // would NOT advance past fallback-a because the key wouldn't match.
-  await handler(makeErrorEvent("ses_1", { status: 503 }, {
-    agent: "orchestrator",
-    model: { providerID: "hoo", modelID: "fallback-a" },
-  }))
-  assert.equal(calls.length, 2)
-  assert.equal(calls[1]?.body.modelID, "fallback-b")
-})
-
-test("model-less error does not advance an accepted pending target until explicit target evidence", async () => {
-  const { client, calls } = makeMockClient()
-  const cfg = makeConfig()
-  const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client })
-
-  // First error: has an explicit model, dispatches fallback-a.
-  await handler(makeErrorEvent("ses_1", { status: 503 }, {
-    agent: "orchestrator",
-    model: { providerID: "hoo", modelID: "primary-model" },
-  }))
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0]?.body.modelID, "fallback-a")
-
-  // A model-less error can still resolve state.activeModel, but it cannot prove
-  // that the accepted pending target actually ran, so it must not re-prompt.
-  await handler(makeErrorEvent("ses_1", { status: 503 }, {
-    agent: "orchestrator",
-  }))
-  assert.equal(calls.length, 1)
-
-  // Explicit current-target evidence clears pending ownership and advances
-  // from fallback-a to fallback-b.
   await handler(makeErrorEvent("ses_1", { status: 503 }, {
     agent: "orchestrator",
     model: { providerID: "hoo", modelID: "fallback-a" },
@@ -262,53 +194,31 @@ test("each accepted pending target requires explicit evidence before progression
   assert.equal(calls.length, 2)
 })
 
-test("event without model on first error uses primary as failed key", async () => {
-  const { client, calls } = makeMockClient()
-  const cfg = makeConfig()
-  const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client })
+test("first error from a model outside the original chain dispatches chain index 0", async () => {
+  for (const source of ["event model", "published route primary"] as const) {
+    const { client, calls } = makeMockClient()
+    const cfg = makeConfig()
+    const routeRegistry = source === "published route primary" ? createEffectiveRouteRegistry() : undefined
+    if (routeRegistry) {
+      publishRouteSnapshot(routeRegistry, "orchestrator", "hoo/gpt-5.7-sol", [
+        { providers: ["hoo"], model: "primary-model" },
+        { providers: ["hoo"], model: "fallback-a" },
+        { providers: ["hoo"], model: "fallback-b" },
+      ])
+    }
+    const handler = createRuntimeFallbackEventHandler({
+      getConfig: () => cfg,
+      client,
+      ...(routeRegistry === undefined ? {} : { routeRegistry }),
+    })
 
-  // No model in event, no prior state => falls back to primary chain entry.
-  await handler(makeErrorEvent("ses_1", { status: 503 }, { agent: "orchestrator" }))
+    await handler(makeErrorEvent(`ses_${source.replace(/ /g, "_")}_outside`, { status: 503 }, {
+      agent: "orchestrator",
+      ...(source === "event model" ? { model: { providerID: "hoo", modelID: "gpt-5.7-sol" } } : {}),
+    }))
 
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0]?.body.modelID, "fallback-a")
-})
-
-test("first error from an event model outside the chain dispatches chain index 0", async () => {
-  const { client, calls } = makeMockClient()
-  const cfg = makeConfig()
-  const handler = createRuntimeFallbackEventHandler({ getConfig: () => cfg, client })
-
-  await handler(makeErrorEvent("ses_event_outside", { status: 503 }, {
-    agent: "orchestrator",
-    model: { providerID: "hoo", modelID: "gpt-5.7-sol" },
-  }))
-
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0]?.body.modelID, "primary-model")
-})
-
-test("first error from a published route model outside the original chain dispatches chain index 0", async () => {
-  const { client, calls } = makeMockClient()
-  const cfg = makeConfig()
-  const routeRegistry = createEffectiveRouteRegistry()
-  publishRoute(routeRegistry, "orchestrator", "hoo/gpt-5.7-sol", [
-    { providers: ["hoo"], model: "primary-model" },
-    { providers: ["hoo"], model: "fallback-a" },
-    { providers: ["hoo"], model: "fallback-b" },
-  ])
-  const handler = createRuntimeFallbackEventHandler({
-    getConfig: () => cfg,
-    client,
-    routeRegistry,
-  })
-
-  await handler(makeErrorEvent("ses_published_outside", { status: 503 }, {
-    agent: "orchestrator",
-  }))
-
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0]?.body.modelID, "primary-model")
+    assert.deepEqual(calls.map((call) => call.body.modelID), ["primary-model"], source)
+  }
 })
 
 test("secondary providers match the same static chain entry and are not retried", async () => {

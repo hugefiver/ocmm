@@ -291,25 +291,7 @@ test("source direct requirements and shorthand models override a qualified alias
   assert.deepEqual(result.agents?.modelsSource?.models, ["source/MODELS"])
 })
 
-test("referenced invalid profiles, targets, and requirement-less aliases fail materialization", () => {
-  const cases: Array<{ name: string; alias: string; profileEntries: Record<string, unknown>; error: RegExp }> = [
-    { name: "missing profile", alias: "missing:reviewer", profileEntries: {}, error: /profile "missing" not found/i },
-    { name: "missing target", alias: "precision:reviewer", profileEntries: { precision: { agents: {} } }, error: /target .*reviewer.*not found/i },
-    { name: "no requirement", alias: "precision:reviewer", profileEntries: { precision: { agents: { reviewer: { description: "only" } } } }, error: /has no requirement/i },
-  ]
-  for (const scenario of cases) {
-    const config = configWithAgents({ source: { alias: scenario.alias } })
-    assert.throws(
-      () => materializeQualifiedAgentAliases({
-        config,
-        baseAgents: config.agents ?? {},
-        profiles: profiles(scenario.profileEntries),
-      }),
-      scenario.error,
-      scenario.name,
-    )
-  }
-
+test("a referenced invalid profile descriptor fails materialization", () => {
   const invalidConfig = configWithAgents({ source: { alias: "precision:reviewer" } })
   assert.throws(
     () => materializeQualifiedAgentAliases({

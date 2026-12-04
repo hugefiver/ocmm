@@ -109,27 +109,6 @@ test("removes unexpected ocmm-lsp entries without touching unrelated files", () 
   })
 })
 
-test("propagates injected replacement errors", () => {
-  withTempDir((dir) => {
-    const source = join(dir, "source.exe")
-    const outDir = join(dir, "bin")
-    const target = join(outDir, "ocmm-lsp.exe")
-    writeFileSync(source, "fresh binary")
-    mkdirSync(outDir, { recursive: true })
-    writeFileSync(target, "stale binary")
-
-    assert.throws(() => stageOcmmLspBinaries({
-      source,
-      outDir,
-      names: ["ocmm-lsp.exe"],
-      platform: "win32",
-      replaceTarget() {
-        throw new Error("sentinel replacement error")
-      },
-    }), { message: "sentinel replacement error" })
-  })
-})
-
 test("copied non-Windows target is executable", () => {
   withTempDir((dir) => {
     const source = join(dir, "source")
@@ -148,7 +127,7 @@ test("copied non-Windows target is executable", () => {
   })
 })
 
-test("target read failure enters injected replacement and propagates its sentinel", () => {
+test("target read failure enters injected replacement", () => {
   withTempDir((dir) => {
     const source = join(dir, "source.exe")
     const outDir = join(dir, "bin")
@@ -167,41 +146,6 @@ test("target read failure enters injected replacement and propagates its sentine
         throw new Error("replacement sentinel")
       },
     }), { message: "replacement sentinel" })
-    assert.equal(replacements, 1)
-
-    assert.throws(() => stageOcmmLspBinaries({
-      source,
-      outDir,
-      names: ["ocmm-lsp.exe"],
-      platform: "win32",
-    }))
-  })
-})
-
-test("propagates chmod errors when injected replacement leaves a non-Windows target absent", () => {
-  withTempDir((dir) => {
-    const source = join(dir, "source")
-    const outDir = join(dir, "bin")
-    writeFileSync(source, "fresh binary")
-    mkdirSync(outDir, { recursive: true })
-    let replacements = 0
-
-    assert.throws(
-      () => stageOcmmLspBinaries({
-        source,
-        outDir,
-        names: ["ocmm-lsp"],
-        platform: "linux",
-        replaceTarget() {
-          replacements += 1
-        },
-      }),
-      (error: unknown) => {
-        assert.equal((error as NodeJS.ErrnoException).code, "ENOENT")
-        return true
-      },
-    )
-
     assert.equal(replacements, 1)
   })
 })

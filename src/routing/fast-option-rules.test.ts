@@ -13,6 +13,11 @@ function rule(match: FastOptionRule["match"], options: Record<string, unknown> =
   return { match, options }
 }
 
+const DEFAULT_SDK_OPTIONS = [
+  ["@ai-sdk/openai", { serviceTier: "priority" }],
+  ["@ai-sdk/openai-compatible", { service_tier: "priority" }],
+] as const
+
 test("glob matching is whole-string, case-sensitive, and treats metacharacters literally", () => {
   assert.equal(
     matchesFastOptionRule(rule({ provider: "openai/*" }), { provider: "openai/compat/v1", model: "gpt-5" }),
@@ -157,12 +162,7 @@ test("default fast options use exact SDK settings for every eligible GPT model",
     "gpt-5.6-sol-2026-07-28",
     "gpt-42.3-2099-01-01",
   ]
-  const sdkOptions = [
-    ["@ai-sdk/openai", { serviceTier: "priority" }],
-    ["@ai-sdk/openai-compatible", { service_tier: "priority" }],
-  ] as const
-
-  for (const [sdk, expected] of sdkOptions) {
+  for (const [sdk, expected] of DEFAULT_SDK_OPTIONS) {
     for (const model of eligibleModels) {
       assert.deepEqual(
         resolveDefaultFastOptions({ provider: "unrelated-provider", model, sdk }),
@@ -174,12 +174,7 @@ test("default fast options use exact SDK settings for every eligible GPT model",
 })
 
 test("default fast options return fresh mutable objects and ignore the provider", () => {
-  const sdkOptions = [
-    ["@ai-sdk/openai", { serviceTier: "priority" }],
-    ["@ai-sdk/openai-compatible", { service_tier: "priority" }],
-  ] as const
-
-  for (const [sdk, expected] of sdkOptions) {
+  for (const [sdk, expected] of DEFAULT_SDK_OPTIONS) {
     const first = resolveDefaultFastOptions({ provider: "first-provider", model: "gpt-5", sdk })
     const second = resolveDefaultFastOptions({ provider: "second-provider", model: "gpt-5", sdk })
 

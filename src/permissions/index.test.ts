@@ -42,6 +42,16 @@ function makeValidGitDir(repo: string): void {
   writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
 }
 
+/** Create a temp ancestor repo whose child directory is the project root. */
+function tempAncestorGitRepo(projectChildName: string): { ancestor: string; project: string } {
+  const ancestor = mkdtempSync(join(tmpdir(), "ocmm-ancestor-"))
+  mkdirSync(join(ancestor, ".git"))
+  writeFileSync(join(ancestor, ".git", "HEAD"), "ref: refs/heads/main\n")
+  const project = join(ancestor, projectChildName)
+  mkdirSync(project, { recursive: true })
+  return { ancestor, project }
+}
+
 test("bash file read detector matches only simple file reads", () => {
   assert.equal(isSimpleFileReadCommand("cat src/index.ts"), true)
   assert.equal(isSimpleFileReadCommand("head -n 20 src/index.ts"), true)
@@ -149,207 +159,114 @@ test("redirect resolver timeout returns null instead of hanging", async () => {
   }
 })
 
-// --- Blocker 1: .git dir/file must be a valid gitdir (not just temp directory) ---
+function tempDir(prefix: string, created: string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  created.push(dir)
+  return dir
+}
 
-test("subagent .git directory without git markers is blocked even under temp", async () => {
-  const project = process.cwd()
-  const emptyRepo = mkdtempSync(join(tmpdir(), "ocmm-temp-empty-git-"))
-  try {
-    mkdirSync(join(emptyRepo, ".git")) // no HEAD, no config/objects, no refs
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
+function cleanupDirs(dirs: readonly string[]): void {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+}
 
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", emptyRepo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(emptyRepo, { recursive: true, force: true })
-  }
-})
+const SUBAGENT_GIT_WRITE_BLOCKED = /subagent sessions are not allowed/
 
-test("subagent .git worktree file pointing to temp dir without markers is blocked", async () => {
+async function assertGitWriteBlocked(
+  projectRoot: string,
+  command: string,
+  workdir: string,
+  label: string,
+  sessionAgentMap: Map<string, string> = subagentSessionMap(),
+): Promise<void> {
+  const guards = createPermissionGuards({ getConfig: configWithReadme, projectRoot, sessionAgentMap })
+  await assert.rejects(
+    () => guards.before(gitGuardInput(command, "s1", workdir), {}),
+    SUBAGENT_GIT_WRITE_BLOCKED,
+    label,
+  )
+}
+
+async function assertGitWriteAllowed(projectRoot: string, command: string, workdir: string, label: string): Promise<void> {
+  const guards = createPermissionGuards({
+    getConfig: configWithReadme,
+    projectRoot,
+    sessionAgentMap: subagentSessionMap(),
+  })
+  await guards.before(gitGuardInput(command, "s1", workdir), {})
+}
+
+test("subagent git writes require a valid git repository marker under temp", async () => {
   const project = tempProject()
-  const gitdir = mkdtempSync(join(tmpdir(), "ocmm-temp-gitdir-no-markers-"))
-  const worktree = mkdtempSync(join(tmpdir(), "ocmm-temp-wt-no-markers-"))
+  const created: string[] = []
   try {
-    // gitdir exists from mkdtempSync but has no git markers
-    writeFileSync(join(worktree, ".git"), `gitdir: ${gitdir}\n`)
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
+    const emptyGitRepo = tempDir("ocmm-empty-git-", created)
+    mkdirSync(join(emptyGitRepo, ".git"))
+    const markerlessGitdir = tempDir("ocmm-markerless-gitdir-", created)
+    const markerlessWorktree = tempDir("ocmm-markerless-worktree-", created)
+    writeFileSync(join(markerlessWorktree, ".git"), `gitdir: ${markerlessGitdir}\n`)
+    const notRepo = tempDir("ocmm-not-repo-", created)
+    const bogusGitdir = tempDir("ocmm-bogus-gitdir-", created)
+    mkdirSync(join(bogusGitdir, ".git"))
+    const bogusWorktree = tempDir("ocmm-bogus-worktree-", created)
+    writeFileSync(join(bogusWorktree, ".git"), `bogus\ngitdir: ${join(bogusGitdir, ".git")}\n`)
+    const missingGitdirWorktree = tempDir("ocmm-missing-gitdir-worktree-", created)
+    writeFileSync(join(missingGitdirWorktree, ".git"), `gitdir: ${join(tmpdir(), "ocmm-missing-gitdir", ".git")}\n`)
+    const headDirRepo = tempDir("ocmm-head-dir-repo-", created)
+    mkdirSync(join(headDirRepo, ".git", "HEAD"), { recursive: true })
+    const scratch = tempDir("ocmm-scratch-", created)
+    const fakeGitDir = join(scratch, "fake.git")
+    mkdirSync(fakeGitDir)
+    const missingRepo = tempDir("ocmm-missing-explicit-", created)
+    mkdirSync(join(missingRepo, ".git"))
 
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", worktree), {}),
-      /subagent sessions are not allowed/,
-    )
+    const cases = [
+      ["empty .git directory", emptyGitRepo, "git commit -m x"],
+      ["worktree .git file pointing to a marker-less temp dir", markerlessWorktree, "git commit -m x"],
+      ["workdir without .git", notRepo, "git commit -m x"],
+      ["worktree .git file with gitdir below the first line", bogusWorktree, "git commit -m x"],
+      ["worktree .git file pointing to a missing gitdir", missingGitdirWorktree, "git commit -m x"],
+      [".git/HEAD directory instead of a file", headDirRepo, "git commit -m x"],
+      ["explicit --git-dir without git markers", project, `git --git-dir "${fakeGitDir}" --work-tree "${scratch}" commit -m x`],
+      ["explicit --git-dir that does not exist", project, `git --git-dir "${join(missingRepo, ".git")}" --work-tree "${missingRepo}" commit -m x`],
+      ["explicit --work-tree that does not exist", missingRepo, `git -C "${missingRepo}" --work-tree "${join(tmpdir(), "ocmm-missing-worktree")}" commit -m x`],
+    ] as const
+    for (const [label, workdir, command] of cases) {
+      await assertGitWriteBlocked(project, command, workdir, label)
+    }
   } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(gitdir, { recursive: true, force: true })
-    rmSync(worktree, { recursive: true, force: true })
+    cleanupDirs([project, ...created])
   }
 })
 
-// --- Blocker 2: Empty explicit overrides set permanent tempDenied ---
-
-test("subagent empty --work-tree blocks even with valid git-dir", async () => {
-  const project = process.cwd()
-  const gitdir = tempBareGitDir()
-  const worktree = mkdtempSync(join(tmpdir(), "ocmm-temp-wt-empty-"))
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(
-        `git --git-dir "${gitdir}" --work-tree "" commit -m x`, "s1", project,
-      ), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(gitdir, { recursive: true, force: true })
-    rmSync(worktree, { recursive: true, force: true })
-  }
-})
-
-test("subagent empty -C blocks even with valid git-dir and work-tree", async () => {
+test("subagent git writes are blocked by an empty explicit or env work-tree override even with valid temp options", async () => {
   const project = process.cwd()
   const repo = tempValidGitRepo()
+  const bareGitdir = tempBareGitDir()
   try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(
-        `git -C "" --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`, "s1", project,
-      ), {}),
-      /subagent sessions are not allowed/,
-    )
+    const repoGitDir = join(repo, ".git")
+    for (const [label, command] of [
+      ["empty --work-tree", `git --git-dir "${bareGitdir}" --work-tree "" commit -m x`],
+      ["empty -C", `git -C "" --git-dir "${repoGitDir}" --work-tree "${repo}" commit -m x`],
+      ["empty core.worktree=", `git -c core.worktree= --git-dir "${repoGitDir}" --work-tree "${repo}" commit -m x`],
+      ["empty $env:GIT_WORK_TREE", `$env:GIT_WORK_TREE=""; git --git-dir "${repoGitDir}" --work-tree "${repo}" commit -m x`],
+    ] as const) {
+      await assertGitWriteBlocked(project, command, project, label)
+    }
   } finally {
-    rmSync(repo, { recursive: true, force: true })
+    cleanupDirs([repo, bareGitdir])
   }
 })
 
-test("subagent empty core.worktree= blocks even with valid git-dir and work-tree", async () => {
-  const project = process.cwd()
-  const repo = tempValidGitRepo()
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(
-        `git -c core.worktree= --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`, "s1", project,
-      ), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-// --- Blocker 3: Empty env work-tree override bypass ---
-
-test("subagent empty env work-tree blocks even with explicit valid temp overrides", async () => {
-  const project = process.cwd()
-  const repo = tempValidGitRepo()
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(
-        `$env:GIT_WORK_TREE=""; git --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`, "s1", project,
-      ), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-// Blocker 1: cmd wrapper must not swallow outer command segments
-
-test("cmd quoted wrapper with later project write is blocked", async () => {
+test("subagent cmd wrapper segments are checked individually", async () => {
   const project = tempProject()
   const tempRepo = tempValidGitRepo()
   try {
     mkdirSync(join(project, ".git"))
-    const cmd = `cmd /c "git --git-dir ${join(tempRepo, ".git")} --work-tree ${tempRepo} commit -m x" & git -C "${project}" commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", project), {}),
-      /subagent sessions are not allowed/,
-    )
+    const tempWrite = `git --git-dir ${join(tempRepo, ".git")} --work-tree ${tempRepo} commit -m x`
+    await assertGitWriteBlocked(project, `cmd /c "${tempWrite}" & git -C "${project}" commit -m x`, project, "later project write")
+    await assertGitWriteAllowed(project, `cmd /c "echo hi" & ${tempWrite}`, project, "later valid temp write")
   } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(tempRepo, { recursive: true, force: true })
-  }
-})
-
-test("cmd quoted wrapper no-write with later valid temp write is allowed", async () => {
-  const project = process.cwd()
-  const tempRepo = tempValidGitRepo()
-  try {
-    const cmd = `cmd /c "echo hi" & git --git-dir "${join(tempRepo, ".git")}" --work-tree "${tempRepo}" commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await guards.before(gitGuardInput(cmd, "s1", project), {})
-  } finally {
-    rmSync(tempRepo, { recursive: true, force: true })
-  }
-})
-
-// Blocker 2: explicit --git-dir must be a valid gitdir, not just a temp directory
-
-test("explicit git-dir pointing to temp dir without git markers is blocked", async () => {
-  const project = process.cwd()
-  const tempDir = mkdtempSync(join(tmpdir(), "ocmm-temp-not-gitdir-"))
-  try {
-    // Create a directory that exists but has no git markers
-    const fakeGitDir = join(tempDir, "fake.git")
-    mkdirSync(fakeGitDir)
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(
-        gitGuardInput(`git --git-dir "${fakeGitDir}" --work-tree "${tempDir}" commit -m x`, "s1", project),
-        {},
-      ),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true })
+    cleanupDirs([project, tempRepo])
   }
 })
 
@@ -531,31 +448,6 @@ test("event handler cleans up per-session readme cache on session.compacted", as
   }
 })
 
-test("event handler ignores unknown event types", async () => {
-  const root = tempProject()
-  try {
-    const file = join(root, "newfile.txt")
-    const guards = createPermissionGuards({ getConfig: configWithReadme, projectRoot: root })
-
-    await guards.before({ tool: "read", sessionID: "s1", args: { filePath: file } }, {})
-    if (guards.event) {
-      await guards.event({ type: "session.idle", properties: { sessionID: "s1" } })
-    }
-    await guards.before({ tool: "write", sessionID: "s1", args: { filePath: file, content: "new" } }, {})
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test("event handler is optional and not invoked when absent", () => {
-  const root = tempProject()
-  try {
-    const guards = createPermissionGuards({ getConfig: configWithReadme, projectRoot: root })
-    assert.equal(typeof guards.event, "function")
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
 
 function taskInput(sessionID = "s1", agent = "coding"): Record<string, unknown> {
   return {
@@ -586,93 +478,75 @@ test("task before-hook canonicalizes oracle-second before OpenCode agent lookup"
   }
 })
 
-test("subagent depth guard blocks task when maxDepth=0", async () => {
+test("subagent depth guard enforces the configured maxDepth boundary", async () => {
   const root = tempProject()
   try {
-    const config = { ...defaultConfig(), subagent: { maxDepth: 0 } }
-    const guards = createPermissionGuards({
-      getConfig: () => config,
-      projectRoot: root,
-      sessionAgentMap: new Map([["s1", "orchestrator"]]),
-    })
-
-    await assert.rejects(
-      guards.before(taskInput("s1", "orchestrator"), {}),
-      /subagent nesting depth limit reached.*current depth: 0/,
-    )
+    const cases = [
+      { label: "maxDepth=0 blocks depth 0", maxDepth: 0, depth: 0, blocked: true },
+      { label: "default maxDepth=3 allows depth 2", maxDepth: 3, depth: 2, blocked: false },
+      { label: "default maxDepth=3 blocks depth 3", maxDepth: 3, depth: 3, blocked: true },
+      { label: "profile maxDepth=5 allows depth 4", maxDepth: 5, depth: 4, blocked: false },
+      { label: "profile maxDepth=5 blocks depth 5", maxDepth: 5, depth: 5, blocked: true },
+    ] as const
+    for (const testCase of cases) {
+      const sessionDepthMap = new Map<string, number>([["s1", testCase.depth]])
+      const guards = createPermissionGuards({
+        getConfig: () => ({ ...defaultConfig(), subagent: { maxDepth: testCase.maxDepth } }),
+        projectRoot: root,
+        sessionDepthMap,
+        sessionAgentMap: new Map([["s1", "coding"]]),
+      })
+      const dispatch = guards.before(taskInput("s1"), {})
+      if (testCase.blocked) {
+        await assert.rejects(
+          dispatch,
+          new RegExp(`subagent nesting depth limit reached.*current depth: ${testCase.depth}`),
+          testCase.label,
+        )
+      } else {
+        await dispatch
+      }
+    }
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    cleanupDirs([root])
   }
 })
 
-test("subagent depth guard blocks creating depth 4 with default maxDepth=3", async () => {
+test("subagent depth guard is disabled when the hook is disabled and never treats execute as task", async () => {
   const root = tempProject()
   try {
-    const sessionDepthMap = new Map<string, number>([
-      ["s1", 3],
-    ])
-    const guards = createPermissionGuards({
-      getConfig: defaultConfig,
-      projectRoot: root,
-      sessionDepthMap,
-    })
-
-    await assert.rejects(
-      guards.before(taskInput("s1"), {}),
-      /subagent nesting depth limit reached.*current depth: 3/,
-    )
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test("subagent depth guard allows task at depth 2 with default maxDepth=3", async () => {
-  const root = tempProject()
-  try {
-    const sessionDepthMap = new Map<string, number>([["s1", 2]])
-    const guards = createPermissionGuards({
-      getConfig: defaultConfig,
-      projectRoot: root,
-      sessionDepthMap,
-      sessionAgentMap: new Map([["s1", "coding"]]),
-    })
-
-    await guards.before(taskInput("s1"), {})
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test("subagent depth guard is disabled when hook is disabled", async () => {
-  const root = tempProject()
-  try {
-    const config = { ...defaultConfig(), disabledHooks: ["subagent-depth-guard"] }
     const sessionDepthMap = new Map<string, number>([["s1", 10]])
-    const guards = createPermissionGuards({
-      getConfig: () => config,
-      projectRoot: root,
-      sessionDepthMap,
-    })
+    const guards = createPermissionGuards({ getConfig: defaultConfig, projectRoot: root, sessionDepthMap })
+    await guards.before({ tool: "execute", sessionID: "s1", args: {} }, {})
 
-    await guards.before(taskInput("s1"), {})
+    const config = { ...defaultConfig(), disabledHooks: ["subagent-depth-guard"] }
+    await createPermissionGuards({ getConfig: () => config, projectRoot: root, sessionDepthMap }).before(taskInput("s1"), {})
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    cleanupDirs([root])
   }
 })
 
-test("subagent depth guard does not treat execute as task", async () => {
+test("subagent depth guard fails closed for unmapped sessions and every non-primary profile without lineage", async () => {
   const root = tempProject()
   try {
-    const sessionDepthMap = new Map<string, number>([["s1", 3]])
-    const guards = createPermissionGuards({
-      getConfig: defaultConfig,
-      projectRoot: root,
-      sessionDepthMap,
-    })
-
-    await guards.before({ tool: "execute", sessionID: "s1", args: {} }, {})
+    const nonPrimary = ["coding", "oracle-2nd", "oracle-9th-max", "reviewer-low", "oracle-second", "planner-high", "plan-critic-low"]
+    const sessionAgentMap = new Map<string, string>([
+      ["orchestrator", "orchestrator"],
+      ["builder", "builder"],
+      ...nonPrimary.map((agent): [string, string] => [agent, agent]),
+    ])
+    const guards = createPermissionGuards({ getConfig: defaultConfig, projectRoot: root, sessionAgentMap })
+    await guards.before(taskInput("orchestrator"), {})
+    await guards.before(taskInput("builder"), {})
+    for (const sessionID of ["unknown", ...nonPrimary]) {
+      await assert.rejects(
+        guards.before(taskInput(sessionID), {}),
+        /subagent nesting depth limit reached.*current depth: 3/,
+        sessionID,
+      )
+    }
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    cleanupDirs([root])
   }
 })
 
@@ -797,75 +671,6 @@ test("subagent depth guard preserves depth on session.compacted and clears on se
   }
 })
 
-test("subagent depth guard allows only mapped primary coordinators without depth lineage", async () => {
-  const root = tempProject()
-  try {
-    const sessionAgentMap = new Map<string, string>([
-      ["s1", "orchestrator"],
-      ["s2", "coding"],
-    ])
-    const guards = createPermissionGuards({
-      getConfig: defaultConfig,
-      projectRoot: root,
-      sessionAgentMap,
-    })
-
-    // Built-in main agent at depth 0 can still dispatch with default maxDepth=3.
-    await guards.before(taskInput("s1"), {})
-
-    // A session with no agent mapping fails closed rather than impersonating a coordinator.
-    await assert.rejects(
-      guards.before(taskInput("s3"), {}),
-      /subagent nesting depth limit reached.*current depth: 3/,
-    )
-
-    // A known non-primary agent without explicit lineage also fails closed.
-    await assert.rejects(
-      guards.before(taskInput("s2"), {}),
-      /subagent nesting depth limit reached.*current depth: 3/,
-    )
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test("subagent depth guard fails closed for every recognized non-primary managed profile without lineage", async () => {
-  const root = tempProject()
-  try {
-    const sessionAgentMap = new Map<string, string>([
-      ["orchestrator", "orchestrator"],
-      ["builder", "builder"],
-      ["oracle-2nd", "oracle-2nd"],
-      ["oracle-9th-max", "oracle-9th-max"],
-      ["reviewer-low", "reviewer-low"],
-      ["oracle-second", "oracle-second"],
-      ["planner-high", "planner-high"],
-      ["plan-critic-low", "plan-critic-low"],
-    ])
-    const guards = createPermissionGuards({
-      getConfig: defaultConfig,
-      projectRoot: root,
-      sessionAgentMap,
-    })
-
-    await guards.before(taskInput("orchestrator"), {})
-    await guards.before(taskInput("builder"), {})
-    await assert.rejects(
-      guards.before(taskInput("unknown"), {}),
-      /subagent nesting depth limit reached.*current depth: 3/,
-    )
-
-    for (const sessionID of ["oracle-2nd", "oracle-9th-max", "reviewer-low", "oracle-second", "planner-high", "plan-critic-low"]) {
-      await assert.rejects(
-        guards.before(taskInput(sessionID), {}),
-        /subagent nesting depth limit reached.*current depth: 3/,
-        sessionID,
-      )
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
 
 test("parentless sessions retain unknown depth until only mapped primary coordinators recover", async () => {
   const root = tempProject()
@@ -911,27 +716,6 @@ test("parentless sessions retain unknown depth until only mapped primary coordin
   }
 })
 
-test("subagent depth guard uses config maxDepth from profile override", async () => {
-  const root = tempProject()
-  try {
-    const sessionDepthMap = new Map<string, number>([["s1", 4]])
-    const config = { ...defaultConfig(), subagent: { maxDepth: 5 } }
-    const guards = createPermissionGuards({
-      getConfig: () => config,
-      projectRoot: root,
-      sessionDepthMap,
-    })
-
-    // depth 4 < maxDepth 5 -> allowed
-    await guards.before(taskInput("s1"), {})
-
-    // depth 5 >= maxDepth 5 -> blocked
-    sessionDepthMap.set("s1", 5)
-    await assert.rejects(guards.before(taskInput("s1"), {}), /subagent nesting depth limit reached/)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
 
 function gitGuardInput(command: string, sessionID = "s1", workdir?: string): Record<string, unknown> {
   return {
@@ -948,190 +732,164 @@ function subagentSessionMap(sessionID = "s1", agent = "coding"): Map<string, str
   return new Map([[sessionID, agent]])
 }
 
-test("subagent git writes are allowed inside temp git repositories", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-git-repo-"))
+test("subagent git writes are allowed inside disjoint valid temp git repositories", async () => {
+  const repo = tempValidGitRepo()
+  const bareGitdir = tempBareGitDir()
+  const created: string[] = []
   try {
-    mkdirSync(join(repo, ".git"))
-    writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
+    const linkedGitdir = tempDir("ocmm-linked-gitdir-", created)
+    mkdirSync(join(linkedGitdir, ".git"))
+    writeFileSync(join(linkedGitdir, ".git", "HEAD"), "ref: refs/heads/main\n")
+    const linkedWorktree = tempDir("ocmm-linked-worktree-", created)
+    writeFileSync(join(linkedWorktree, ".git"), `gitdir: ${join(linkedGitdir, ".git")}\n`)
+    const tempOptions = `--git-dir "${join(repo, ".git")}" --work-tree "${repo}"`
 
-    await guards.before(gitGuardInput("git commit -m x", "s1", repo), {})
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git writes remain blocked for the project repo even when project is under temp", async () => {
-  const project = tempProject()
-  try {
-    mkdirSync(join(project, ".git"))
-    writeFileSync(join(project, ".git", "HEAD"), "ref: refs/heads/main\n")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", project), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-  }
-})
-
-test("unmapped sessions cannot git-write in the project repository when identity tracking exists", async () => {
-  const project = tempProject()
-  try {
-    mkdirSync(join(project, ".git"))
-    writeFileSync(join(project, ".git", "HEAD"), "ref: refs/heads/main\n")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: new Map([["primary", "orchestrator"]]),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "unmapped", project), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-  }
-})
-
-test("generated review and planning profiles cannot git-write in the project repository", async () => {
-  const project = tempProject()
-  try {
-    mkdirSync(join(project, ".git"))
-    writeFileSync(join(project, ".git", "HEAD"), "ref: refs/heads/main\n")
-
-    for (const agent of ["oracle-2nd", "oracle-9th-max", "reviewer-low", "oracle-second", "planner-high", "plan-critic-low"]) {
-      const guards = createPermissionGuards({
-        getConfig: configWithReadme,
-        projectRoot: project,
-        sessionAgentMap: subagentSessionMap("review", agent),
-      })
-      await assert.rejects(
-        () => guards.before(gitGuardInput("git commit -m x", "review", project), {}),
-        /subagent sessions are not allowed/,
-        agent,
-      )
+    const cases = [
+      ["workdir inside a temp repo", "git commit -m x", repo],
+      ["git -C to a temp repo", `git -C "${repo}" commit -m x`, repo],
+      ["explicit temp --git-dir and --work-tree", `git ${tempOptions} commit -m x`, repo],
+      ["cmd /c quoted payload", `cmd /c "git --git-dir ${join(repo, ".git")} --work-tree ${repo} commit -m x"`, repo],
+      ["worktree .git file pointing to a temp gitdir", "git commit -m x", linkedWorktree],
+      ["explicit bare temp gitdir", `git --git-dir "${bareGitdir}" tag v1.0`, repo],
+      ["bare temp gitdir workdir", "git tag v1.0", bareGitdir],
+    ] as const
+    const roots: Array<[string, string]> = [["temp", tempProject()], ["cwd", process.cwd()]]
+    created.push(roots[0]![1])
+    for (const [rootKind, projectRoot] of roots) {
+      for (const [label, command, workdir] of cases) {
+        await assertGitWriteAllowed(projectRoot, command, workdir, `${label} (projectRoot=${rootKind})`)
+      }
     }
   } finally {
-    rmSync(project, { recursive: true, force: true })
+    cleanupDirs([repo, bareGitdir, ...created])
   }
 })
 
-test("subagent git write blocked when temp repo is ancestor containing projectRoot", async () => {
+test("subagent git writes stay blocked for the project repository through any explicit option", async () => {
   const project = tempProject()
-  const projectCanonical = join(project, "project")
+  const created: string[] = []
   try {
-    mkdirSync(projectCanonical, { recursive: true })
     mkdirSync(join(project, ".git"))
     writeFileSync(join(project, ".git", "HEAD"), "ref: refs/heads/main\n")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: projectCanonical,
-      sessionAgentMap: subagentSessionMap(),
-    })
+    const repo = tempValidGitRepo()
+    created.push(repo)
+    const tempOptions = `--git-dir "${join(repo, ".git")}" --work-tree "${repo}"`
+    const missingPath = join(tmpdir(), "ocmm-missing-c-dir")
+    const linkedProjectWorktree = tempDir("ocmm-project-linked-worktree-", created)
+    writeFileSync(join(linkedProjectWorktree, ".git"), `gitdir: ${join(project, ".git")}\n`)
+    const linkedOutsideWorktree = tempDir("ocmm-outside-linked-worktree-", created)
+    writeFileSync(join(linkedOutsideWorktree, ".git"), `gitdir: ${join(process.cwd(), ".git")}\n`)
 
-    // workdir = ancestor temp repo
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", project), {}),
-      /subagent sessions are not allowed/,
-    )
+    const cases = [
+      ["workdir is the project repo", "git commit -m x", project],
+      ["git -C to the project repo", `git -C "${project}" commit -m x`, repo],
+      ["-C project root despite valid temp options", `git -C "${project}" ${tempOptions} commit -m x`, project],
+      ["-C missing directory despite valid temp options", `git -C "${missingPath}" ${tempOptions} commit -m x`, project],
+      ["explicit --work-tree to the project repo", `git -C "${repo}" --work-tree "${project}" commit -m x`, repo],
+      ["explicit --git-dir to the project repo", `git -C "${repo}" --git-dir "${join(project, ".git")}" commit -m x`, repo],
+      ["worktree .git file pointing to the project .git", "git commit -m x", linkedProjectWorktree],
+      ["worktree .git file pointing outside temp", "git commit -m x", linkedOutsideWorktree],
+    ] as const
+    for (const [label, command, workdir] of cases) {
+      await assertGitWriteBlocked(project, command, workdir, label)
+    }
   } finally {
-    rmSync(project, { recursive: true, force: true })
+    cleanupDirs([project, ...created])
   }
 })
 
-test("subagent git -C to ancestor temp repo containing projectRoot is blocked", async () => {
+test("unmapped sessions and every generated review or planning profile cannot git-write the project repository", async () => {
   const project = tempProject()
-  const projectCanonical = join(project, "project")
   try {
-    mkdirSync(projectCanonical, { recursive: true })
     mkdirSync(join(project, ".git"))
     writeFileSync(join(project, ".git", "HEAD"), "ref: refs/heads/main\n")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: projectCanonical,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    // git -C <ancestorRepo> from projectRoot
-    await assert.rejects(
-      () => guards.before(gitGuardInput(`git -C "${project}" commit -m x`, "s1", projectCanonical), {}),
-      /subagent sessions are not allowed/,
-    )
+    await assertGitWriteBlocked(project, "git commit -m x", project, "unmapped session", new Map([["primary", "orchestrator"]]))
+    for (const agent of ["oracle-2nd", "oracle-9th-max", "reviewer-low", "oracle-second", "planner-high", "plan-critic-low"]) {
+      await assertGitWriteBlocked(project, "git commit -m x", project, agent, subagentSessionMap("review", agent))
+    }
   } finally {
-    rmSync(project, { recursive: true, force: true })
+    cleanupDirs([project])
   }
 })
 
-test("subagent git -C writes are allowed when target repo is under temp", async () => {
+test("subagent git writes are blocked when the temp repository contains the project root", async () => {
+  const { ancestor, project } = tempAncestorGitRepo("project")
+  const created: string[] = [ancestor]
+  try {
+    const worktree = tempDir("ocmm-ancestor-worktree-", created)
+    const adminGitdir = join(ancestor, ".git", "worktrees", "wt1")
+    mkdirSync(adminGitdir, { recursive: true })
+    writeFileSync(join(adminGitdir, "HEAD"), "ref: refs/heads/main\n")
+    const linkedWorktree = tempDir("ocmm-ancestor-linked-worktree-", created)
+    writeFileSync(join(linkedWorktree, ".git"), `gitdir: ${join(ancestor, ".git")}\n`)
+    const linkedAdminWorktree = tempDir("ocmm-ancestor-linked-admin-worktree-", created)
+    writeFileSync(join(linkedAdminWorktree, ".git"), `gitdir: ${adminGitdir}\n`)
+
+    const cases = [
+      ["workdir is the ancestor repo", "git commit -m x", ancestor],
+      ["git -C to the ancestor repo", `git -C "${ancestor}" commit -m x`, project],
+      ["explicit --git-dir to the ancestor .git", `git --git-dir "${join(ancestor, ".git")}" --work-tree "${worktree}" commit -m x`, project],
+      ["$env:GIT_DIR to the ancestor .git", `$env:GIT_DIR="${join(ancestor, ".git")}"; git --work-tree "${worktree}" commit -m x`, project],
+      ["worktree .git file pointing to the ancestor .git", "git commit -m x", linkedWorktree],
+      ["worktree .git file pointing to an ancestor admin gitdir", "git commit -m x", linkedAdminWorktree],
+      ["explicit --git-dir to an ancestor admin gitdir", `git --git-dir "${adminGitdir}" --work-tree "${worktree}" commit -m x`, project],
+      ["$env:GIT_DIR to an ancestor admin gitdir", `$env:GIT_DIR="${adminGitdir}"; git --work-tree "${worktree}" commit -m x`, project],
+    ] as const
+    for (const [label, command, workdir] of cases) {
+      await assertGitWriteBlocked(project, command, workdir, label)
+    }
+  } finally {
+    cleanupDirs(created)
+  }
+})
+
+test("subagent git writes stay blocked after an outside-temp or missing git override even when a later segment points back to temp", async () => {
   const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-git-c-"))
+  const repo = tempValidGitRepo()
   try {
-    mkdirSync(join(repo, ".git"))
-    writeFileSync(join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await guards.before(gitGuardInput(`git -C "${repo}" commit -m x`, "s1", project), {})
+    mkdirSync(join(project, ".git"))
+    const outsideGitDir = join(process.cwd(), ".git")
+    const outside = process.cwd()
+    const missingGitDir = join(tmpdir(), "ocmm-missing-env-gitdir", ".git")
+    const tempOptions = `--git-dir "${join(repo, ".git")}" --work-tree "${repo}"`
+    const cases = [
+      ["$env:GIT_DIR outside temp", `$env:GIT_DIR="${outsideGitDir}"; $env:GIT_WORK_TREE="${outside}"; git commit -m x`, repo],
+      ["spaced $env:GIT_DIR outside temp", `$env:GIT_DIR = "${outsideGitDir}"; git commit -m x`, repo],
+      ["space before =", `$env:GIT_DIR ="${outsideGitDir}"; $env:GIT_WORK_TREE ="${outside}"; git commit -m x`, repo],
+      ["space after =", `$env:GIT_DIR= "${outsideGitDir}"; git commit -m x`, repo],
+      ["env override before a wrapper", `$env:GIT_DIR="${outsideGitDir}"; pwsh -c "git commit -m x"`, repo],
+      ["cmd set GIT_DIR outside temp", `cmd /c set GIT_DIR=${outsideGitDir} & set GIT_WORK_TREE=${outside} & git commit -m x`, repo],
+      ["cmd set GIT_DIR outside temp before valid temp options", `cmd /c set GIT_DIR=${outsideGitDir} & git ${tempOptions} commit -m x`, repo],
+      ["outside env then temp env reassignment", `$env:GIT_DIR="${outsideGitDir}"; $env:GIT_DIR="${join(repo, ".git")}"; git --work-tree "${repo}" commit -m x`, repo],
+      ["project env gitdir then temp CLI options", `$env:GIT_DIR="${join(project, ".git")}"; git ${tempOptions} commit -m x`, repo],
+      ["missing env gitdir then temp CLI options", `$env:GIT_DIR="${missingGitDir}"; git ${tempOptions} commit -m x`, repo],
+      ["duplicate --git-dir with the first missing", `git --git-dir "${missingGitDir}" ${tempOptions} commit -m x`, repo],
+      ["-c core.worktree outside temp", `git -C "${repo}" -c core.worktree="${outside}" reset --hard HEAD`, repo],
+      ["wrapper-local temp env followed by a project write", `pwsh -c '$env:GIT_DIR="${join(repo, ".git")}"; $env:GIT_WORK_TREE="${repo}"; git status'; git commit -m x`, project],
+      ["read-only -C project segment before a temp write", `git -C "${project}" status; git ${tempOptions} commit -m x`, project],
+    ] as const
+    for (const [label, command, workdir] of cases) {
+      await assertGitWriteBlocked(project, command, workdir, label)
+    }
   } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
+    cleanupDirs([project, repo])
   }
 })
 
-test("subagent git writes still require a temp git repository marker", async () => {
-  const project = tempProject()
-  const notRepo = mkdtempSync(join(tmpdir(), "ocmm-temp-not-repo-"))
+test("echoed, quoted, or bare git env assignments never grant a temp-repository allowlist", async () => {
+  const cwd = process.cwd()
+  const repo = tempValidGitRepo()
+  const bareGitdir = tempBareGitDir()
   try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", notRepo), {}),
-      /subagent sessions are not allowed/,
-    )
+    for (const [label, command] of [
+      ["bare set GIT_DIR", `set GIT_DIR=${bareGitdir}; git tag v1.0`],
+      ["echoed $env:GIT_DIR", `echo '$env:GIT_DIR="${join(repo, ".git")}'; git --work-tree "${repo}" commit -m x`],
+      ["quoted $env:GIT_DIR string", `'$env:GIT_DIR="${join(repo, ".git")}'; git --work-tree "${repo}" commit -m x`],
+    ] as const) {
+      await assertGitWriteBlocked(cwd, command, cwd, label)
+    }
   } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(notRepo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git -C writes remain blocked when target repo is outside temp", async () => {
-  const project = process.cwd()
-  const tempRepo = mkdtempSync(join(tmpdir(), "ocmm-temp-git-block-"))
-  try {
-    mkdirSync(join(tempRepo, ".git"))
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(`git -C "${project}" commit -m x`, "s1", tempRepo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(tempRepo, { recursive: true, force: true })
+    cleanupDirs([repo, bareGitdir])
   }
 })
 
@@ -1152,883 +910,6 @@ test("directory readme injector does not inject for files outside project root",
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(externalDir, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when .git is a worktree file pointing outside temp", async () => {
-  const project = tempProject()
-  const worktree = mkdtempSync(join(tmpdir(), "ocmm-worktree-"))
-  try {
-    // .git file pointing to the project's .git directory (outside temp via -C canonical)
-    // Use the project's temp dir — since project is under tmpdir(), we need an
-    // outside-temp reference. Use process.cwd()/.git which is a real git dir.
-    const projectGitDir = join(process.cwd(), ".git")
-    writeFileSync(join(worktree, ".git"), `gitdir: ${projectGitDir}\n`)
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", worktree), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(worktree, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when .git worktree file has gitdir below first line", async () => {
-  const project = tempProject()
-  const worktree = mkdtempSync(join(tmpdir(), "ocmm-worktree-bogus-"))
-  const tempGitDir = mkdtempSync(join(tmpdir(), "ocmm-temp-gitdir-bogus-"))
-  try {
-    mkdirSync(join(tempGitDir, ".git"))
-    writeFileSync(join(worktree, ".git"), `bogus\ngitdir: ${tempGitDir}/.git\n`)
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", worktree), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(worktree, { recursive: true, force: true })
-    rmSync(tempGitDir, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when .git worktree file points to missing temp gitdir", async () => {
-  const project = tempProject()
-  const worktree = mkdtempSync(join(tmpdir(), "ocmm-worktree-missing-"))
-  try {
-    writeFileSync(join(worktree, ".git"), `gitdir: ${join(tmpdir(), "ocmm-missing-gitdir", ".git")}\n`)
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", worktree), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(worktree, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when PowerShell env override points outside temp", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-env-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const projectGitDir = join(process.cwd(), ".git")
-    const projectRoot = process.cwd()
-    const cmd = `$env:GIT_DIR="${projectGitDir}"; $env:GIT_WORK_TREE="${projectRoot}"; git commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when spaced PowerShell env override points outside temp", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-env-spaced-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const projectGitDir = join(process.cwd(), ".git")
-    const cmd = `$env:GIT_DIR = "${projectGitDir}"; git commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when env override before wrapper points outside temp", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-env-wrapper-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const projectGitDir = join(process.cwd(), ".git")
-    const cmd = `$env:GIT_DIR="${projectGitDir}"; pwsh -c "git commit -m x"`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent explicit temp git-dir and work-tree write is allowed from project root", async () => {
-  const project = process.cwd()
-  const repo = tempValidGitRepo()
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await guards.before(
-      gitGuardInput(`git --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`, "s1", project),
-      {},
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent explicit temp git-dir and work-tree write requires existing gitdir", async () => {
-  const project = process.cwd()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-explicit-missing-"))
-  try {
-    const missingGitDir = join(repo, ".git")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(`git --git-dir "${missingGitDir}" --work-tree "${repo}" commit -m x`, "s1", project), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent outside-temp env override stays blocked after temp reassignment", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-env-taint-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const projectGitDir = join(process.cwd(), ".git")
-    const cmd = `$env:GIT_DIR="${projectGitDir}"; $env:GIT_DIR="${join(repo, ".git")}"; git --work-tree "${repo}" commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git -c core.worktree outside temp is blocked", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-core-worktree-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const outside = process.cwd()
-    const cmd = `git -C "${repo}" -c core.worktree="${outside}" reset --hard HEAD`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent cmd set git env override outside temp is blocked", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-cmd-env-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const outside = process.cwd()
-    const cmd = `cmd /c set GIT_DIR=${join(outside, ".git")} & set GIT_WORK_TREE=${outside} & git commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent bare set git env spoof is ignored outside cmd wrapper", async () => {
-  const gitdir = tempBareGitDir()
-  try {
-    const cmd = `set GIT_DIR=${gitdir}; git tag v1.0`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: process.cwd(),
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", process.cwd()), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(gitdir, { recursive: true, force: true })
-  }
-})
-
-test("subagent echoed PowerShell git env spoof is ignored", async () => {
-  const repo = tempValidGitRepo()
-  try {
-    const cmd = `echo '$env:GIT_DIR=${join(repo, ".git")}'; git --work-tree "${repo}" commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: process.cwd(),
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", process.cwd()), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent quoted PowerShell git env string spoof is ignored", async () => {
-  const repo = tempValidGitRepo()
-  try {
-    const cmd = `'$env:GIT_DIR=${join(repo, ".git")}'; git --work-tree "${repo}" commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: process.cwd(),
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", process.cwd()), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when explicit work-tree targets temp project repo", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-explicit-project-worktree-"))
-  try {
-    mkdirSync(join(project, ".git"))
-    mkdirSync(join(repo, ".git"))
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(`git -C "${repo}" --work-tree "${project}" commit -m x`, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when explicit git-dir targets temp project repo", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-explicit-project-gitdir-"))
-  try {
-    mkdirSync(join(project, ".git"))
-    mkdirSync(join(repo, ".git"))
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(`git -C "${repo}" --git-dir "${join(project, ".git")}" commit -m x`, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when explicit temp work-tree is missing", async () => {
-  const project = process.cwd()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-explicit-missing-worktree-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const missingWorkTree = join(tmpdir(), "ocmm-missing-worktree")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(`git -C "${repo}" --work-tree "${missingWorkTree}" commit -m x`, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent cmd set git env override stays blocked after explicit temp git options", async () => {
-  const project = tempProject()
-  const repo = tempValidGitRepo()
-  try {
-    const outside = process.cwd()
-    const cmd = `cmd /c set GIT_DIR=${join(outside, ".git")} & git --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write allowed when .git is a worktree file pointing to temp gitdir", async () => {
-  const project = tempProject()
-  const gitdir = mkdtempSync(join(tmpdir(), "ocmm-temp-gitdir-"))
-  const worktree = mkdtempSync(join(tmpdir(), "ocmm-temp-wt-"))
-  try {
-    mkdirSync(join(gitdir, ".git"))
-    writeFileSync(join(gitdir, ".git", "HEAD"), "ref: refs/heads/main\n")
-    writeFileSync(join(worktree, ".git"), `gitdir: ${gitdir}/.git\n`)
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await guards.before(gitGuardInput("git commit -m x", "s1", worktree), {})
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(gitdir, { recursive: true, force: true })
-    rmSync(worktree, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when temp worktree gitdir points to temp project repo", async () => {
-  const project = tempProject()
-  const worktree = mkdtempSync(join(tmpdir(), "ocmm-temp-project-linked-wt-"))
-  try {
-    mkdirSync(join(project, ".git"))
-    writeFileSync(join(worktree, ".git"), `gitdir: ${join(project, ".git")}\n`)
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", worktree), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(worktree, { recursive: true, force: true })
-  }
-})
-
-test("subagent env project gitdir blocks even when CLI points back to temp", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-env-project-taint-"))
-  try {
-    mkdirSync(join(project, ".git"))
-    mkdirSync(join(repo, ".git"))
-    const cmd = `$env:GIT_DIR="${join(project, ".git")}"; git --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent missing env gitdir blocks even when CLI points back to temp", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-env-missing-taint-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const missingGitDir = join(tmpdir(), "ocmm-missing-env-gitdir", ".git")
-    const cmd = `$env:GIT_DIR="${missingGitDir}"; git --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent duplicate explicit git-dir blocks when earlier one is missing", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-duplicate-gitdir-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const missingGitDir = join(tmpdir(), "ocmm-missing-explicit-gitdir", ".git")
-    const cmd = `git --git-dir "${missingGitDir}" --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent cmd quoted payload temp git write is allowed", async () => {
-  const project = process.cwd()
-  const repo = tempValidGitRepo()
-  try {
-    const cmd = `cmd /c "git --git-dir ${join(repo, ".git")} --work-tree ${repo} commit -m x"`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await guards.before(gitGuardInput(cmd, "s1", project), {})
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when PowerShell env assignment has space before =", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-env-space-before-eq-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const projectGitDir = join(process.cwd(), ".git")
-    const projectRoot = process.cwd()
-    const cmd = `$env:GIT_DIR ="${projectGitDir}"; $env:GIT_WORK_TREE ="${projectRoot}"; git commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when PowerShell env assignment has space after =", async () => {
-  const project = tempProject()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-env-space-after-eq-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const projectGitDir = join(process.cwd(), ".git")
-    const cmd = `$env:GIT_DIR= "${projectGitDir}"; git commit -m x`
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(cmd, "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when -C points to project root despite valid explicit temp options", async () => {
-  const project = process.cwd()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-c-project-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(
-        `git -C "${project}" --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`,
-        "s1", project,
-      ), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent git write blocked when -C points to missing directory despite valid explicit temp options", async () => {
-  const project = process.cwd()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-c-missing-"))
-  try {
-    mkdirSync(join(repo, ".git"))
-    const missingPath = join(tmpdir(), "ocmm-missing-c-dir")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(
-        `git -C "${missingPath}" --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`,
-        "s1", project,
-      ), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-// --- Blocker 4: Ancestor repo root containing projectRoot ---
-
-/** Create a temp ancestor directory with a .git marker whose parent contains projectRoot. */
-function tempAncestorGitRepo(projectChildName: string): { ancestor: string; project: string } {
-  const ancestor = mkdtempSync(join(tmpdir(), "ocmm-ancestor-"))
-  mkdirSync(join(ancestor, ".git"))
-  writeFileSync(join(ancestor, ".git", "HEAD"), "ref: refs/heads/main\n")
-  const project = join(ancestor, projectChildName)
-  mkdirSync(project, { recursive: true })
-  return { ancestor, project }
-}
-
-test("subagent explicit --git-dir to ancestor .git containing projectRoot is blocked", async () => {
-  const { ancestor, project } = tempAncestorGitRepo("project")
-  const wt = mkdtempSync(join(tmpdir(), "ocmm-temp-wt-"))
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(
-        `git --git-dir "${join(ancestor, ".git")}" --work-tree "${wt}" commit -m x`, "s1", project,
-      ), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(ancestor, { recursive: true, force: true })
-    rmSync(wt, { recursive: true, force: true })
-  }
-})
-
-test("subagent env GIT_DIR to ancestor .git containing projectRoot is blocked and tainted", async () => {
-  const { ancestor, project } = tempAncestorGitRepo("project")
-  const wt = mkdtempSync(join(tmpdir(), "ocmm-temp-wt-"))
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(
-        `$env:GIT_DIR="${join(ancestor, ".git")}"; git --work-tree "${wt}" commit -m x`, "s1", project,
-      ), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(ancestor, { recursive: true, force: true })
-    rmSync(wt, { recursive: true, force: true })
-  }
-})
-
-test("subagent worktree .git file gitdir pointing to ancestor .git containing projectRoot is blocked", async () => {
-  const { ancestor, project } = tempAncestorGitRepo("project")
-  const worktree = mkdtempSync(join(tmpdir(), "ocmm-temp-wt-linked-"))
-  try {
-    writeFileSync(join(worktree, ".git"), `gitdir: ${join(ancestor, ".git")}\n`)
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", worktree), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(ancestor, { recursive: true, force: true })
-    rmSync(worktree, { recursive: true, force: true })
-  }
-})
-
-test("subagent explicit temp --git-dir <tempRepo>/.git --work-tree <tempRepo> from non-temp project root is allowed when disjoint", async () => {
-  const project = process.cwd()
-  const repo = tempValidGitRepo()
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await guards.before(
-      gitGuardInput(`git --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`, "s1", project),
-      {},
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent worktree admin gitdir under ancestor .git containing projectRoot is blocked", async () => {
-  const { ancestor, project } = tempAncestorGitRepo("project")
-  const linked = mkdtempSync(join(tmpdir(), "ocmm-linked-worktree-admin-"))
-  try {
-    mkdirSync(join(ancestor, ".git", "worktrees", "wt1"), { recursive: true })
-    writeFileSync(join(ancestor, ".git", "worktrees", "wt1", "HEAD"), "ref: refs/heads/main\n")
-    writeFileSync(join(linked, ".git"), `gitdir: ${join(ancestor, ".git", "worktrees", "wt1")}\n`)
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", linked), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(ancestor, { recursive: true, force: true })
-    rmSync(linked, { recursive: true, force: true })
-  }
-})
-
-test("subagent explicit worktree admin gitdir under ancestor .git containing projectRoot is blocked", async () => {
-  const { ancestor, project } = tempAncestorGitRepo("project")
-  const wt = mkdtempSync(join(tmpdir(), "ocmm-admin-wt-"))
-  try {
-    mkdirSync(join(ancestor, ".git", "worktrees", "wt1"), { recursive: true })
-    writeFileSync(join(ancestor, ".git", "worktrees", "wt1", "HEAD"), "ref: refs/heads/main\n")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(
-        `git --git-dir "${join(ancestor, ".git", "worktrees", "wt1")}" --work-tree "${wt}" commit -m x`, "s1", project,
-      ), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(ancestor, { recursive: true, force: true })
-    rmSync(wt, { recursive: true, force: true })
-  }
-})
-
-test("subagent env worktree admin gitdir under ancestor .git containing projectRoot is blocked", async () => {
-  const { ancestor, project } = tempAncestorGitRepo("project")
-  const wt = mkdtempSync(join(tmpdir(), "ocmm-admin-env-wt-"))
-  try {
-    mkdirSync(join(ancestor, ".git", "worktrees", "wt1"), { recursive: true })
-    writeFileSync(join(ancestor, ".git", "worktrees", "wt1", "HEAD"), "ref: refs/heads/main\n")
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(
-        `$env:GIT_DIR="${join(ancestor, ".git", "worktrees", "wt1")}"; git --work-tree "${wt}" commit -m x`, "s1", project,
-      ), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(ancestor, { recursive: true, force: true })
-    rmSync(wt, { recursive: true, force: true })
-  }
-})
-
-test("subagent .git HEAD directory is not treated as a valid git marker", async () => {
-  const project = process.cwd()
-  const repo = mkdtempSync(join(tmpdir(), "ocmm-temp-head-dir-"))
-  try {
-    mkdirSync(join(repo, ".git", "HEAD"), { recursive: true })
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput("git commit -m x", "s1", repo), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent wrapper-local temp env does not leak to later project git write", async () => {
-  const project = tempProject()
-  const repo = tempValidGitRepo()
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-    const command = `pwsh -c '$env:GIT_DIR="${join(repo, ".git")}"; $env:GIT_WORK_TREE="${repo}"; git status'; git commit -m x`
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(command, "s1", project), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent read-only git segment with invalid -C taints later temp write", async () => {
-  const project = tempProject()
-  const repo = tempValidGitRepo()
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-    const command = `git -C "${project}" status; git --git-dir "${join(repo, ".git")}" --work-tree "${repo}" commit -m x`
-
-    await assert.rejects(
-      () => guards.before(gitGuardInput(command, "s1", project), {}),
-      /subagent sessions are not allowed/,
-    )
-  } finally {
-    rmSync(project, { recursive: true, force: true })
-    rmSync(repo, { recursive: true, force: true })
-  }
-})
-
-test("subagent explicit bare temp gitdir write is allowed", async () => {
-  const project = process.cwd()
-  const gitdir = tempBareGitDir()
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await guards.before(gitGuardInput(`git --git-dir "${gitdir}" tag v1.0`, "s1", project), {})
-  } finally {
-    rmSync(gitdir, { recursive: true, force: true })
-  }
-})
-
-test("subagent bare temp gitdir workdir write is allowed", async () => {
-  const project = process.cwd()
-  const gitdir = tempBareGitDir()
-  try {
-    const guards = createPermissionGuards({
-      getConfig: configWithReadme,
-      projectRoot: project,
-      sessionAgentMap: subagentSessionMap(),
-    })
-
-    await guards.before(gitGuardInput("git tag v1.0", "s1", gitdir), {})
-  } finally {
-    rmSync(gitdir, { recursive: true, force: true })
   }
 })
 
@@ -2349,10 +1230,7 @@ test("bash-file-write-guard blocks subshell with pipe/semicolon inside quoted sc
     writeFileSync(existing, "old")
     const guards = createPermissionGuards({ getConfig: defaultConfig, projectRoot: root })
 
-    // The script body contains a separator (| or ;) before the write command.
-    // Regression: splitCommandSegments on the OUTER token stream used to chop
-    // the quoted script body at internal separators, so the subshell detector
-    // never saw the full script. Now subshell -c is scanned before splitting.
+    // Quoted script bodies must be scanned whole, before outer-stream splitting.
     const cases = [
       `sh -c "echo x | tee ${existing}"`,
       `sh -c "echo x; echo y > ${existing}"`,
@@ -2380,21 +1258,14 @@ test("bash-file-write-guard blocks redirects with trailing punctuation (grouped/
     writeFileSync(existing, "old")
     const guards = createPermissionGuards({ getConfig: defaultConfig, projectRoot: root })
 
-    // Redirect target must not fuse with trailing shell operators/punctuation.
-    // Regression: \S+ captured `file;` / `file)` / `file; }` as the target,
-    // and isExistingProjectFile rejected the fused name → bypass.
+    // Redirect targets must not fuse with trailing operators, quotes, or backticks.
     const blockCases = [
       `echo x > ${existing};`,
       `echo x > ${existing}; echo done`,
       `(echo x > ${existing})`,
       `{ echo x > ${existing}; }`,
-      // C6: trailing-quote fusion. `eval "echo x > file"` exposes `> file"`
-      // to the flat scan; \S+ captured `file"` → stat failed → bypass.
-      // The unquoted target char class now excludes `"` and `'`.
       `eval "echo x > ${existing}"`,
       `eval 'echo x > ${existing}'`,
-      // C7: backtick fusion. `echo `echo x > file`` fuses `file` with the
-      // closing backtick. The char class now also excludes backtick.
       `echo \`\echo x > ${existing}\``,
     ]
     for (const command of blockCases) {

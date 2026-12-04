@@ -48,34 +48,6 @@ test("history cache mitigation truncates old completed tool outputs and preserve
 
 test("history cache mitigation uses the current input model instead of historical messages", async () => {
   const original = "0123456789abcdefghijklmnopqrstuvwxyz"
-  const output = {
-    messages: [
-      { info: { role: "assistant", modelID: "gpt-5.6-sol" }, parts: [toolOutput(original)] },
-    ],
-  }
-  const handler = createHistoryCacheMitigationHandler({
-    getConfig: () => config({
-      historyCacheMitigation: {
-        enabled: true,
-        models: ["gpt-5.6-sol"],
-        maxToolOutputChars: 1000,
-        preserveRecentToolResults: 0,
-      },
-    }),
-  })
-
-  await handler({ model: { modelID: "gpt-5.5" } }, output)
-
-  assert.equal(output.messages[0]!.parts[0]!.state.output, original)
-})
-
-test("history cache mitigation applies to a current target model even with non-target history", async () => {
-  const original = "0123456789abcdefghijklmnopqrstuvwxyz"
-  const output = {
-    messages: [
-      { info: { role: "assistant", modelID: "gpt-5.5" }, parts: [toolOutput(original)] },
-    ],
-  }
   const handler = createHistoryCacheMitigationHandler({
     getConfig: () => config({
       historyCacheMitigation: {
@@ -87,9 +59,21 @@ test("history cache mitigation applies to a current target model even with non-t
     }),
   })
 
-  await handler({ properties: { model: { modelID: "gpt-5.6-sol" } } }, output)
+  const nonTargetCurrent = {
+    messages: [
+      { info: { role: "assistant", modelID: "gpt-5.6-sol" }, parts: [toolOutput(original)] },
+    ],
+  }
+  await handler({ model: { modelID: "gpt-5.5" } }, nonTargetCurrent)
+  assert.equal(nonTargetCurrent.messages[0]!.parts[0]!.state.output, original)
 
-  assert.match(output.messages[0]!.parts[0]!.state.output, /^0123456789\n\n\[ocmm cache mitigation:/)
+  const targetCurrent = {
+    messages: [
+      { info: { role: "assistant", modelID: "gpt-5.5" }, parts: [toolOutput(original)] },
+    ],
+  }
+  await handler({ properties: { model: { modelID: "gpt-5.6-sol" } } }, targetCurrent)
+  assert.match(targetCurrent.messages[0]!.parts[0]!.state.output, /^0123456789\n\n\[ocmm cache mitigation:/)
 })
 
 test("history cache mitigation fails closed when current model is unavailable", async () => {

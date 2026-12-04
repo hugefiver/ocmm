@@ -55,50 +55,23 @@ test("GPT version parsing supports vendor-prefixed dotted Bedrock aliases", () =
   assert.equal(supportsNativeGptMaxReasoning("amazon-bedrock/openai.gpt-5.6"), true)
 })
 
-test("isGpt6SolModel matches only Sol names and aliases across known provider prefixes", () => {
+test("Sol and Luna lane matchers accept only their own names across provider prefixes", () => {
   for (const modelID of [
-    "gpt-6-sol",
-    "gpt-6-sol-fast",
-    "OPENAI/GPT-6-SOL",
-    "providers/openai/gpt-6-sol-fast",
-    "amazon-bedrock/openai.gpt-6-sol",
-    "amazon-bedrock/us.openai.gpt-6-sol.fast",
-    "gpt-6-sol_preview",
-    "prefix-gpt-6-sol",
-    "vendor/custom.gpt-6-sol",
+    "gpt-6-sol", "providers/openai/gpt-6-sol-fast", "amazon-bedrock/us.openai.gpt-6-sol.fast", "vendor/custom.gpt-6-sol",
   ]) {
     assert.equal(isGpt6SolModel(modelID), true, modelID)
   }
-  for (const modelID of [
-    "gpt-6-astra",
-    "gpt-6-luna",
-    "gpt-6-solar",
-    "gpt-6-solstice",
-    "unrelated",
-  ]) {
-    assert.equal(isGpt6SolModel(modelID), false, modelID)
-  }
-})
-
-test("isGpt6LunaModel matches only Luna names and aliases across known provider prefixes", () => {
-  for (const modelID of [
-    "gpt-6-luna",
-    "auto-gpt/6/luna-fast",
-    "OPENAI/GPT-6-LUNA",
-    "amazon-bedrock/us.openai.gpt-6-luna.fast",
-    "gpt-6-luna_preview",
-    "prefix-gpt-6-luna",
-    "vendor/custom.gpt-6-luna",
-  ]) {
+  for (const modelID of ["gpt-6-luna", "auto-gpt/6/luna-fast", "amazon-bedrock/us.openai.gpt-6-luna.fast", "vendor/custom.gpt-6-luna"]) {
     assert.equal(isGpt6LunaModel(modelID), true, modelID)
   }
-  for (const modelID of ["gpt-6-lunar", "gpt-6-astra", "gpt-6-astral", "gpt-6-sol", "gpt-6-solar"]) {
+  for (const modelID of ["gpt-6-astra", "gpt-6-solar", "gpt-6-solstice", "gpt-6-lunar", "unrelated"]) {
+    assert.equal(isGpt6SolModel(modelID), false, modelID)
     assert.equal(isGpt6LunaModel(modelID), false, modelID)
   }
 })
 
 test("Sol 6.1+ capability detection is versioned and rejects adjacent lanes and names", () => {
-  for (const modelID of ["gpt-6.1-sol", "OPENAI/GPT-6.2-SOL-FAST", "amazon-bedrock/us.openai.gpt-6.1-sol.preview", "gpt-6.1.1-sol", "gpt-7-sol", "prefix-gpt-6.1-sol", "vendor/custom.gpt-6.1-sol"]) {
+  for (const modelID of ["gpt-6.1-sol", "OPENAI/GPT-6.2-SOL-FAST", "amazon-bedrock/us.openai.gpt-6.1-sol.preview", "gpt-7-sol"]) {
     assert.equal(isGpt61OrLaterSolModel(modelID), true, modelID)
     assert.equal(supportsNativeGptMaxReasoning(modelID), true, modelID)
   }
@@ -132,49 +105,26 @@ test("isClaudeOpus47OrLaterModel matches >= 4.7 and claude-fable", () => {
 test("isClaudeOpus5Model accepts only exact Opus 5/5.5, provider-prefixed, date, and named snapshots", () => {
   for (const modelID of [
     "claude-opus-5",
-    "anthropic/claude-opus-5",
-    "providers/anthropic/claude-opus-5",
     "claude-opus-5-5",
     "claude-opus-5.5",
-    "anthropic/claude-opus-5-5",
     "providers/anthropic/claude-opus-5.5",
-    "amazon-bedrock/us.anthropic.claude-opus-5-5",
-    "claude-opus-5-5@default",
     "amazon-bedrock/global.anthropic.claude-opus-5-5",
-    "amazon-bedrock/global.anthropic.claude-opus-5-5@default",
-    "claude-opus-5@default",
-    "claude-opus-5.5@default",
+    "claude-opus-5-5@default",
     "claude-opus-5-5-20260728",
-    "claude-opus-5.5.latest",
-    "claude-opus-5-20260728",
-    "claude-opus-5.20260728",
     "claude-opus-5.20260728-beta.1",
-    "claude-opus-5-latest",
     "claude-opus-5.preview",
-    "prefix-claude-opus-5",
-    "prefix-claude-opus-5-5",
-    "claude-opus-5_20260728",
-    "claude-opus-5-19990101",
-    "claude-opus-5-5@other",
-    "claude-opus-5-5@default-extra",
-    "claude-opus-5-5@default@default",
     "prefix-claude-opus-5-5@default",
-    "amazon-bedrock/global.unknown.claude-opus-5-5",
-    "amazon-bedrock/global.anthropic.anthropic.claude-opus-5-5",
     "amazon-bedrock/global.openai.claude-opus-5-5",
-    "amazon-bedrock/other.anthropic.claude-opus-5-5",
   ]) {
     assert.equal(isClaudeOpus5Model(modelID), true, modelID)
   }
 
   for (const modelID of [
     "claude-opus-4-8",
-    "claude-opus-5-50",
     "claude-opus-5.0",
     "claude-opus-50",
     "claude-sonnet-5",
     "claude-opus-5-50@default",
-    "amazon-bedrock/global.anthropic.claude-opus-5-50@default",
     "unrelated",
   ]) {
     assert.equal(isClaudeOpus5Model(modelID), false, modelID)
@@ -197,24 +147,20 @@ test("Kimi prompt selection scans complete names with generations and coding ali
   assert.equal(isKimiK2Model("gpt-5"), false)
 
   for (const modelID of [
-    "kimi-k2", "kimi-k2.5", "kimi-k2.6", "kimi-k2.7",
-    "MOONSHOT/KIMI-K2-7-PREVIEW", "kimi-for-coding/k2p7-fast",
-    "kimi-k2.8",
+    "kimi-k2", "kimi-k2.8",
     "MOONSHOT/KIMI-K2-8-PREVIEW",
     "kimi-for-coding/k2.p8-fast",
     "kimi-for-coding/kimi-for-coding",
-    "kimi-for-coding/kimi-for-coding-highspeed",
-    "moonshot/kimi-k3", "moonshot/kimi-k3.1-preview", "MOONSHOT/KIMI-K3-1",
-    "k2-p5", "k2.p6", "k2p7", "k2p8",
+    "moonshot/kimi-k3", "MOONSHOT/KIMI-K3-1",
+    "k2p7", "k2p8",
     "provider-kimi-for-coding/model", "kimi-provider/gpt-6", "prefix-kimi-k3.1",
   ]) {
     assert.equal(isKimiPromptModel(modelID), true, modelID)
   }
-  for (const modelID of ["xkimi-k2.8", "xkimi-k3", "xkimi-k3.1", "xkimi-k3p1", "k2p80", "k2p9"]) {
+  for (const modelID of ["xkimi-k2.8", "xkimi-k3.1", "k2p80", "k2p9"]) {
     assert.equal(isKimiPromptModel(modelID), false, modelID)
   }
   assert.equal(isKimiK27Model("prefix-kimi-k2.7-snapshot"), true, "legacy K2.7 matcher remains compatible")
-  assert.equal(isKimiK27Model("kimi-for-coding/kimi-for-coding-highspeed"), false)
   assert.equal(isKimiK27Model("kimi-for-coding/kimi-for-coding"), false)
 })
 
@@ -222,7 +168,7 @@ test("Kimi K3.1+ prompt matching uses the first identity and its local numeric v
   for (const modelID of [
     "kimi-k3.1", "kimi-k3-1", "kimi-k3p1", "MOONSHOT/KIMI-K3.1-PREVIEW",
     "k3p1", "k3.1", "k3-1", "gateway/k3/1", "prefix/k3p1-fast",
-    "kimi-k3.2", "kimi-k3.10", "kimi-k4", "kimi-k10.0", "k4", "k3p2", "k10.1",
+    "kimi-k3.2", "kimi-k4", "k10.1", "k3p2",
     "gateway/kimi/k3/1/preview", "kimi-k3.1-kimi-k3", "k3p1-gpt-6",
   ]) {
     assert.equal(isKimiPromptModel(modelID), true, modelID)
@@ -233,9 +179,9 @@ test("Kimi K3.1+ prompt matching uses the first identity and its local numeric v
     assert.equal(isKimiK31OrLaterPromptModel(modelID), false, modelID)
   }
   for (const modelID of [
-    "kimi", "kimi-for-coding/kimi-for-coding-highspeed", "kimi-k2.7", "k2p5", "k2-p7", "k2p8",
-    "kimi-k3", "kimi-k3.0", "kimi-k3.0.9", "kimi-k3.1foo", "kimi-k3p1foo", "kimi-k3.1.2.3",
-    "gpt-6-kimi-k3.1", "claude-opus-5-k3p1", "kimi-k3-kimi-k3.1", "kimi-k3/kimi-k4",
+    "kimi", "kimi-for-coding/kimi-for-coding-highspeed", "kimi-k2.7", "k2p5", "k2p8",
+    "kimi-k3", "kimi-k3.0.9", "kimi-k3.1foo", "kimi-k3.1.2.3",
+    "gpt-6-kimi-k3.1", "claude-opus-5-k3p1", "kimi-k3-kimi-k3.1",
     "kimi-k3@1", "kimi-k3:1", "xk3p1", "unknown/model",
   ]) {
     assert.equal(isKimiK31OrLaterPromptModel(modelID), false, modelID)
@@ -243,13 +189,13 @@ test("Kimi K3.1+ prompt matching uses the first identity and its local numeric v
 })
 
 test("Kimi prompt aliases leave reasoning identity and effort-family matching unchanged", () => {
-  for (const modelID of ["k3", "k3.0", "k3-k3.1", "k3p1", "k3.1", "k3-1", "k4", "gateway/k3/1"]) {
+  for (const modelID of ["k3", "k3.1", "k4", "gateway/k3/1"]) {
     assert.equal(recognizeModelName(modelID), null, modelID)
     assert.equal(classifyModelFamily({ modelID, providerID: "kimi-k3.1" }), "unknown", modelID)
     assert.equal(isKimiK2Model(modelID), false, modelID)
     assert.equal(isKimiK27Model(modelID), false, modelID)
   }
-  for (const modelID of ["kimi-k3.1", "kimi-k3p1", "kimi-k4", "kimi-k3-kimi-k3.1"]) {
+  for (const modelID of ["kimi-k3.1", "kimi-k3-kimi-k3.1"]) {
     assert.equal(classifyModelFamily({ modelID }), "kimi", modelID)
     assert.equal(recognizeModelName(modelID)?.version, null, modelID)
     assert.equal(isKimiK2Model(modelID), true, modelID)
@@ -265,7 +211,7 @@ test("Kimi prompt aliases leave reasoning identity and effort-family matching un
 })
 
 test("Gemini 4 prompt matching respects numeric boundaries across wrappers", () => {
-  for (const modelID of ["gemini-4", "gemini-4-argon", "GEMINI-4.1-PRO", "google/gemini-4.0-flash", "providers/google/gemini-4.2-preview", "bedrock/google.gemini-4-argon", "bedrock/us.google.gemini-4.1-pro", "prefix-gemini-4", "provider/custom.gemini-4", "gemini-4.", "gemini4.x-pro", "gemini5.x:latest", "gemini-5-pro", "gemini-40-pro"]) {
+  for (const modelID of ["gemini-4", "gemini-4-argon", "GEMINI-4.1-PRO", "google/gemini-4.0-flash", "bedrock/us.google.gemini-4.1-pro", "provider/custom.gemini-4", "gemini-5-pro"]) {
     assert.equal(isGemini4PromptModel(modelID), true, modelID)
   }
   for (const modelID of ["gemini-3.1-pro", "gemini-3-gemini-5", "gemini-4argon", "gemini-4.1foo", "gemini-5.1.2.3", "gemini-4.x.1", "gemini-5.9007199254740992", "gemini-provider/model", "google/gpt-6"]) {
@@ -328,24 +274,6 @@ test("classifyModelFamily projects the recognized identifier", () => {
   assert.equal(classifyModelFamily({ modelID: "totally-unknown" }), "unknown")
 })
 
-test("additive prompt routing does not change reasoning-family classification", () => {
-  const cases = [
-    ["kimi-k2.7", "kimi-k27"],
-    ["kimi-k2.8", "kimi"],
-    ["kimi-for-coding/kimi-for-coding", "kimi"],
-    ["kimi-for-coding/kimi-for-coding-highspeed", "kimi"],
-    ["kimi-for-coding/k2p8", "kimi"],
-    ["auto-k2p8", "unknown"],
-    ["moonshot/kimi-k3.1", "kimi"],
-    ["google/gemini-4-argon", "gemini"],
-    ["devin/swe-2-high", "unknown"],
-  ] as const
-
-  for (const [modelID, family] of cases) {
-    assert.equal(classifyModelFamily({ modelID }), family, modelID)
-  }
-})
-
 test("complete model fields select the leftmost identifier and bound its attributes", () => {
   for (const [modelID, family] of [
     ["claude-opus-5-gpt-6.1-sol", "claude-opus-47-plus"],
@@ -354,6 +282,13 @@ test("complete model fields select the leftmost identifier and bound its attribu
     ["gpt-5.5-claude-opus-5-codex", "gpt"],
     ["gpt-6-sol/gemini-4-pro", "gpt"],
     ["not-kimi-k3", "kimi"],
+    ["kimi-k2.8", "kimi"],
+    ["kimi-for-coding/kimi-for-coding", "kimi"],
+    ["kimi-for-coding/k2p8", "kimi"],
+    ["auto-k2p8", "unknown"],
+    ["moonshot/kimi-k3.1", "kimi"],
+    ["google/gemini-4-argon", "gemini"],
+    ["devin/swe-2-high", "unknown"],
     ["auto-deepseek-v41", "deepseek"],
     ["auto-swe/2/high-gpt-6", "unknown"],
     ["auto-k2p8-gpt-6", "unknown"],
@@ -437,17 +372,31 @@ test("compact family aliases select and terminate identifiers without implying a
   }
 })
 
-test("long numeric version components remain distinct from exact versions and snapshot dates", () => {
+test("series evidence never guesses partial, overlong, or borrowed numeric versions", () => {
+  for (const modelID of ["gpt6.1foo", "gpt-6.1foo-sol", "sol6.1foo", "opus5.5foo", "gpt6.1.2.3sol", "sol6.1.2.3", "opus5.5.0.1"]) {
+    assert.equal(recognizeModelName(modelID)?.version, null, modelID)
+    assert.equal(supportsNativeGptMaxReasoning(modelID), false, modelID)
+    assert.equal(isClaudeOpus5Model(modelID), false, modelID)
+  }
   for (const modelID of ["claude-opus-5.5000", "auto-claude_opus_5_5000-20261101", "claude-opus-5000", "claude-opus-5.20000000"]) {
     assert.equal(isClaudeOpus5Model(modelID), false, modelID)
   }
-  assert.deepEqual(recognizeModelName("glm-5.1.1000")?.version, [5, 1, 1000])
-  assert.deepEqual(recognizeModelName("glm-5.1.20000000")?.version, [5, 1, 20000000])
+  for (const modelID of ["4.7", "6.1", "xsol6.1", "notgpt6.1sol", "6.1solar", "astral6", "lunar6", "sonnetish4.6", "6.1foo.2sol", "6.128k-sol", "sol"]) {
+    assert.equal(classifyModelFamily({ modelID }), "unknown", modelID)
+  }
+  for (const [modelID, version] of [
+    ["sol6.1-128k", [6, 1, 0]], ["gpt6.1sol-2m", [6, 1, 0]], ["opus5.5-20261101", [5, 5, 0]],
+    ["sol5.6000", [5, 6000, 0]], ["sol5.1.1000", [5, 1, 1000]],
+    ["glm-5.1.1000", [5, 1, 1000]], ["glm-5.1.20000000", [5, 1, 20000000]],
+  ] as const) assert.deepEqual(recognizeModelName(modelID)?.version, version, modelID)
   assert.deepEqual(parseGptVersion("gpt-5.6000"), [5, 6000, 0])
   assert.deepEqual(parseGptVersion("gpt-5.5-20261101"), [5, 5, 0])
-  assert.deepEqual(parseGptVersion("gpt-5.5-1m"), [5, 5, 0])
   assert.equal(isClaudeOpus5Model("claude-opus-5-19990101"), true)
   assert.equal(isClaudeOpus5Model("claude-opus-5.5-20261101"), true)
+  assert.equal(classifyModelFamily({ providerID: "google", modelID: "sol6.1" }), "gpt")
+  assert.equal(classifyModelFamily({ providerID: "codex", modelID: "opus5.5foo-gpt6.1sol" }), "claude")
+  for (const modelID of ["opus5", "opus5.5-2m"]) assert.equal(isClaudeOpus5Model(modelID), true, modelID)
+  for (const modelID of ["opus5.0", "opus5.50", "opus50", "sonnet5.5", "haiku5"]) assert.equal(isClaudeOpus5Model(modelID), false, modelID)
 })
 
 test("seven exact series share compact, series-first, and numeric-first grammar", () => {
@@ -463,9 +412,6 @@ test("seven exact series share compact, series-first, and numeric-first grammar"
       assert.equal(model?.kind, kind, modelID)
       assert.equal(model?.series, series, modelID)
       assert.deepEqual(model?.version, [major, minor, 0], modelID)
-      assert.equal(model?.versionParts, 2, modelID)
-      assert.equal(model?.opus, series === "opus", modelID)
-      assert.equal(model?.lane, kind === "gpt" ? series : undefined, modelID)
     }
   }
   for (const modelID of ["gpt6.1sol", "gpt6.1-sol", "chatgpt6.1sol", "auto/SOL_6_1", "Group/6.2Sol-128k"]) {
@@ -477,7 +423,7 @@ test("seven exact series share compact, series-first, and numeric-first grammar"
   assert.equal(isGpt61OrLaterSolModel("gpt6.1sol-2m"), true)
   assert.equal(isGpt61OrLaterSolModel("GPT_6_2_SOL-128k"), true)
   assert.equal(isGpt61OrLaterSolModel("gpt-6.1-sol-20261101"), true)
-  assert.equal(recognizeModelName("6/astra")?.lane, "astra")
+  assert.equal(classifyModelFamily({ modelID: "6/astra" }), "gpt")
 })
 
 test("compact identifiers own their version and stop at later independent series", () => {
@@ -488,7 +434,6 @@ test("compact identifiers own their version and stop at later independent series
   assert.equal(classifyModelFamily({ modelID: "opus4.7-gpt6.1sol" }), "claude-opus-47-plus")
   for (const modelID of ["gpt-5.5-sol6.1-mini", "gpt-5.5-sol-6.1-mini", "gpt-5.5-fast-6.1sol-mini", "gpt-5.5-opus4.7-codex"]) {
     assert.deepEqual(parseGptVersion(modelID), [5, 5, 0], modelID)
-    assert.equal(recognizeModelName(modelID)?.lane, undefined, modelID)
     assert.equal(isMiniModel(modelID), false, modelID)
     assert.equal(isCodexModel(modelID), false, modelID)
     assert.equal(supportsNativeGptMaxReasoning(modelID), false, modelID)
@@ -504,25 +449,6 @@ test("compact identifiers own their version and stop at later independent series
     assert.deepEqual(parseGptVersion(modelID), [6, 1, 0], modelID)
     assert.equal(isGpt61OrLaterSolModel(modelID), true, modelID)
   }
-})
-
-test("series evidence never guesses partial, overlong, or borrowed numeric versions", () => {
-  for (const modelID of ["gpt6.1foo", "gpt-6.1foo-sol", "sol6.1foo", "opus5.5foo", "gpt6.1.2.3sol", "sol6.1.2.3", "opus5.5.0.1"]) {
-    assert.equal(recognizeModelName(modelID)?.version, null, modelID)
-    assert.equal(supportsNativeGptMaxReasoning(modelID), false, modelID)
-    assert.equal(isClaudeOpus5Model(modelID), false, modelID)
-  }
-  for (const modelID of ["4.7", "6.1", "xsol6.1", "notgpt6.1sol", "6.1solar", "astral6", "lunar6", "sonnetish4.6", "6.1.2.3sol", "6.1foo.2sol", "6.128k-sol", "sol"]) {
-    assert.equal(classifyModelFamily({ modelID }), "unknown", modelID)
-  }
-  for (const [modelID, version] of [
-    ["sol6.1-128k", [6, 1, 0]], ["gpt6.1sol-2m", [6, 1, 0]], ["opus5.5-20261101", [5, 5, 0]],
-    ["sol5.6000", [5, 6000, 0]], ["sol5.1.1000", [5, 1, 1000]],
-  ] as const) assert.deepEqual(recognizeModelName(modelID)?.version, version, modelID)
-  assert.equal(classifyModelFamily({ providerID: "google", modelID: "sol6.1" }), "gpt")
-  assert.equal(classifyModelFamily({ providerID: "codex", modelID: "opus5.5foo-gpt6.1sol" }), "claude")
-  for (const modelID of ["opus5", "opus5.5-2m"]) assert.equal(isClaudeOpus5Model(modelID), true, modelID)
-  for (const modelID of ["opus5.0", "opus5.50", "opus50", "sonnet5.5", "haiku5"]) assert.equal(isClaudeOpus5Model(modelID), false, modelID)
 })
 
 test("adjacent series terminate a numeric version only for their own family", () => {

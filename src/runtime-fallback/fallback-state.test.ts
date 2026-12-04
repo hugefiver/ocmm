@@ -9,7 +9,6 @@ import {
   modelKey,
   peekNextFallback,
   commitFallback,
-  prepareFallback,
 } from "./fallback-state.ts"
 import { getOrCreateFallbackState } from "./event-handler-support.ts"
 import type { FallbackEntry, ModelRequirement } from "../shared/types.ts"
@@ -73,69 +72,6 @@ test("findNextAvailableFallback returns null when chain exhausted", () => {
   assert.equal(r, null)
 })
 
-test("prepareFallback returns max-attempts when attempts exhausted", () => {
-  const s = createFallbackState("hoo/primary-model")
-  s.attempts = 3
-  const r = prepareFallback(s, req, "hoo/primary-model", 3, 60, NOW)
-  assert.equal(r.ok, false)
-  if (!r.ok) assert.equal(r.reason, "max-attempts")
-})
-
-test("prepareFallback returns no-fallback-chain when requirement null", () => {
-  const s = createFallbackState("hoo/primary-model")
-  const r = prepareFallback(s, null, "hoo/primary-model", 3, 60, NOW)
-  assert.equal(r.ok, false)
-  if (!r.ok) assert.equal(r.reason, "no-fallback-chain")
-})
-
-test("prepareFallback returns no-next-model when all in cooldown", () => {
-  const s = createFallbackState("hoo/primary-model")
-  markModelFailed(s, "hoo/fallback-a", NOW)
-  markModelFailed(s, "hoo/fallback-b", NOW)
-  markModelFailed(s, "other/fallback-c", NOW)
-  const r = prepareFallback(s, req, "hoo/primary-model", 3, 60, NOW + 1000)
-  assert.equal(r.ok, false)
-  if (!r.ok) assert.equal(r.reason, "no-next-model")
-})
-
-test("prepareFallback advances state on success", () => {
-  const s = createFallbackState("hoo/primary-model")
-  const r = prepareFallback(s, req, "hoo/primary-model", 3, 60, NOW)
-  assert.equal(r.ok, true)
-  if (r.ok) {
-    assert.equal(r.entry.model, "fallback-a")
-    assert.equal(r.index, 1)
-    assert.equal(r.attempts, 1)
-  }
-  assert.equal(s.fallbackIndex, 1)
-  assert.equal(s.attempts, 1)
-})
-
-test("prepareFallback advances to next index on second call", () => {
-  const s = createFallbackState("hoo/primary-model")
-  prepareFallback(s, req, "hoo/primary-model", 3, 60, NOW)
-  const r = prepareFallback(s, req, "hoo/fallback-a", 3, 60, NOW + 1000)
-  assert.equal(r.ok, true)
-  if (r.ok) assert.equal(r.entry.model, "fallback-b")
-  assert.equal(s.fallbackIndex, 2)
-  assert.equal(s.attempts, 2)
-})
-
-test("prepareFallback sets activeModel to the selected entry", () => {
-  const s = createFallbackState("hoo/primary-model")
-  const r = prepareFallback(s, req, "hoo/primary-model", 3, 60, NOW)
-  assert.equal(r.ok, true)
-  assert.equal(s.activeModel, "hoo/fallback-a")
-})
-
-test("prepareFallback updates activeModel on each advance", () => {
-  const s = createFallbackState("hoo/primary-model")
-  prepareFallback(s, req, "hoo/primary-model", 3, 60, NOW)
-  assert.equal(s.activeModel, "hoo/fallback-a")
-  prepareFallback(s, req, "hoo/fallback-a", 3, 60, NOW + 1000)
-  assert.equal(s.activeModel, "hoo/fallback-b")
-})
-
 // ── peekNextFallback + commitFallback (non-mutating peek, explicit commit) ──
 
 test("peekNextFallback does NOT mutate state", () => {
@@ -187,12 +123,18 @@ test("peek then multiple peeks without commit returns same entry", () => {
   assert.equal(s.attempts, 0) // still uncommitted
 })
 
-test("peekNextFallback returns max-attempts when attempts exhausted", () => {
-  const s = createFallbackState("hoo/primary-model")
-  s.attempts = 3
-  const r = peekNextFallback(s, req, "hoo/primary-model", 3, 60, NOW)
-  assert.equal(r.ok, false)
-  if (!r.ok) assert.equal(r.reason, "max-attempts")
+test("peekNextFallback rejects exhausted attempts and a missing fallback chain without mutating state", () => {
+  const exhausted = createFallbackState("hoo/primary-model")
+  exhausted.attempts = 3
+  const exhaustedResult = peekNextFallback(exhausted, req, "hoo/primary-model", 3, 60, NOW)
+  assert.equal(exhaustedResult.ok, false)
+  if (!exhaustedResult.ok) assert.equal(exhaustedResult.reason, "max-attempts")
+
+  const noChain = createFallbackState("hoo/primary-model")
+  const noChainResult = peekNextFallback(noChain, null, "hoo/primary-model", 3, 60, NOW)
+  assert.equal(noChainResult.ok, false)
+  if (!noChainResult.ok) assert.equal(noChainResult.reason, "no-fallback-chain")
+  assert.equal(noChain.attempts, 0)
 })
 
 test("peekNextFallback returns no-next-model when all in cooldown", () => {
@@ -223,24 +165,6 @@ test("peekNextFallback skips provider-blocked candidates without mutating state"
   assert.equal(s.fallbackIndex, 0)
   assert.equal(s.attempts, 0)
   assert.equal(s.activeModel, undefined)
-})
-
-test("prepareFallback skips a provider/model-blocked candidate and commits the next entry", () => {
-  const s = createFallbackState("hoo/primary-model")
-  const blocker = (entry: FallbackEntry) =>
-    entry.providers[0] === "hoo" && entry.model === "fallback-a"
-
-  const r = prepareFallback(s, req, "hoo/primary-model", 3, 60, NOW, blocker)
-
-  assert.equal(r.ok, true)
-  if (r.ok) {
-    assert.equal(r.entry.model, "fallback-b")
-    assert.equal(r.index, 2)
-    assert.equal(r.attempts, 1)
-  }
-  assert.equal(s.fallbackIndex, 2)
-  assert.equal(s.attempts, 1)
-  assert.equal(s.activeModel, "hoo/fallback-b")
 })
 
 test("getOrCreateFallbackState replaces state when the route snapshot changes", () => {

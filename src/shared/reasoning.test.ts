@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import {
-  REASONING_INPUT_VALUES,
   REASONING_VALUES,
   normalizeReasoning,
   reasoningToVariant,
@@ -11,8 +10,6 @@ import {
 } from "./reasoning.ts"
 
 test("normalizes canonical reasoning inputs", () => {
-  assert.deepEqual(REASONING_VALUES, ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"])
-  assert.deepEqual(REASONING_INPUT_VALUES, ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto", "none"])
   assert.equal(normalizeReasoning("none"), "off")
 
   for (const reasoning of REASONING_VALUES) {

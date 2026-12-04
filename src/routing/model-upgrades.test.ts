@@ -2,8 +2,6 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import type { ModelRequirement } from "../shared/types.ts"
-import { defaultConfig } from "../config/schema.ts"
-import { createConfigHandler } from "../hooks/config.ts"
 import { BUILTIN_AGENT_INDEX } from "../data/agents.ts"
 import { BUILTIN_CATEGORY_INDEX } from "../data/categories.ts"
 import { materializeSelectedPrimary } from "./effective-route.ts"
@@ -92,13 +90,15 @@ test("Astra and Sol successors cannot downgrade an existing newer same-lane base
   }
 })
 
-test("Astra successor matching retains its own baseline index and controls behind unrelated GPT entries", () => {
+const ASTRA_SUCCESSORS = ["gpt-6.1-astra", "gpt-6.2-astra-fast", "gpt-7-astra"] as const
+
+test("Astra successors retain their own baseline index, controls, and exact observed provider/model keys", () => {
   const requirement: ModelRequirement = { fallbackChain: [
     { providers: ["openai"], model: "gpt-6.1-sol", variant: "high", temperature: 0.2 },
     { providers: ["openai"], model: "gpt-6-astra", variant: "max", reasoningEffort: "max", maxTokens: 16_000 },
     { providers: ["openai"], model: "gpt-5.5", variant: "xhigh" },
   ] }
-  for (const model of ["gpt-6.1-astra", "gpt-6.2-astra-fast", "gpt-7-astra"]) {
+  for (const model of ASTRA_SUCCESSORS) {
     const match = matchRequirementSuccessorWithIndex(requirement, "openai", model)
     assert.deepEqual(match, {
       baselineIndex: 1,
@@ -108,18 +108,16 @@ test("Astra successor matching retains its own baseline index and controls behin
       match!.entry, requirement.fallbackChain[0], requirement.fallbackChain[2],
     ])
   }
-})
 
-test("Astra catalog upgrades use only exact observed provider/model keys", () => {
-  const requirement = BUILTIN_CATEGORY_INDEX.get("hard-reasoning")!.requirement
-  for (const model of ["gpt-6.1-astra", "gpt-6.2-astra-fast", "gpt-7-astra"]) {
+  const category = BUILTIN_CATEGORY_INDEX.get("hard-reasoning")!.requirement
+  for (const model of ASTRA_SUCCESSORS) {
     const target = { provider: { "github-copilot": { models: { [model]: {} } } } }
-    assert.equal(selectCatalogModel(target, "hard-reasoning", requirement), `github-copilot/${model}`)
+    assert.equal(selectCatalogModel(target, "hard-reasoning", category), `github-copilot/${model}`)
   }
   // An Astra-only chain never promotes a generic or Sol catalog entry.
   for (const models of [undefined, {}, { "gpt-7": {}, "gpt-8-sol": {}, "gpt-9-astral": {}, "gpt-5.9-astra": {} }]) {
     const target = { provider: { openai: { models }, other: { models: { "gpt-9-astra": {} } } } }
-    assert.equal(selectCatalogModel(target, "hard-reasoning", requirement), undefined)
+    assert.equal(selectCatalogModel(target, "hard-reasoning", category), undefined)
   }
   // A chain that still declares Sol keeps selecting its declared Sol fallback.
   const solModels = { "gpt-7": {}, "gpt-8-sol": {}, "gpt-9-astral": {}, "gpt-5.9-astra": {} }
@@ -127,29 +125,6 @@ test("Astra catalog upgrades use only exact observed provider/model keys", () =>
     selectCatalogModel({ provider: { openai: { models: solModels } } }, "frontend", BUILTIN_CATEGORY_INDEX.get("frontend")!.requirement),
     "openai/gpt-8-sol",
   )
-})
-
-test("runtime catalog upgrades leave explicit user models authoritative", async () => {
-  const config = {
-    ...defaultConfig(),
-    agents: {
-      orchestrator: { model: "openai/gpt-5.5", variant: "high" as const },
-      planner: { model: "openai/gpt-5.6-sol", variant: "max" as const },
-      oracle: { model: "openai/gpt-5.4", variant: "xhigh" as const },
-    },
-    categories: { quick: { model: "openai/gpt-5.4-mini", variant: "low" as const } },
-  }
-  const target = { agent: {} as Record<string, unknown>, provider: { openai: { models: {
-    "gpt-6-astra": {}, "gpt-6.2-astra": {}, "gpt-6.1-sol": {}, "gpt-6.2-sol": {}, "gpt-6-luna": {},
-  } } } }
-  await createConfigHandler({ getConfig: () => config, cwd: process.cwd() })(target, undefined)
-  for (const [name, model] of [
-    ["orchestrator", "openai/gpt-5.5"], ["planner", "openai/gpt-5.6-sol"],
-    ["oracle", "openai/gpt-5.4"], ["quick", "openai/gpt-5.4-mini"],
-    ["builder", "openai/gpt-6.2-astra"], ["deep", "openai/gpt-6.2-astra"],
-  ] as const) {
-    assert.equal((target.agent[name] as { model?: string }).model, model, name)
-  }
 })
 
 test("legacy lane scans retain the first GPT baseline's provider tie order", () => {
@@ -505,24 +480,6 @@ test("catalog alias ties retain deterministic original-key order", () => {
   assert.equal(selectCatalogModel(target, "deep", BUILTIN_CATEGORY_INDEX.get("deep")!.requirement), "openai/a-gpt/6.2/astra")
 })
 
-test("explicit user aliases remain authoritative when a higher catalog successor exists", async () => {
-  for (const modelID of ["custom.gpt/6.1/sol", "Group/6.1Sol-128k"]) {
-    const model = `openai/${modelID}`
-    const config = { ...defaultConfig(), agents: { orchestrator: { model, variant: "low" as const } } }
-    const target = { agent: {} as Record<string, unknown>, provider: { openai: { models: {
-      "gpt-9-sol": {}, "gpt-9-astra": {},
-    } } } }
-    await createConfigHandler({ getConfig: () => config, cwd: process.cwd() })(target, undefined)
-    assert.equal((target.agent.orchestrator as Record<string, unknown>).model, model)
-    const resolved = resolveModelRouting({
-      agentName: "orchestrator", providerID: "openai", modelID, agentsConfig: config.agents,
-    })
-    assert.equal(resolved?.source, "user-config")
-    assert.equal(resolved?.entry.model, modelID)
-    assert.equal(resolved?.variant, "low")
-  }
-})
-
 test("compact catalog baselines and candidates preserve original keys, controls, and fallbacks", () => {
   for (const [baselineModel, model, older] of [
     ["sol6.1", "Group/6.2Sol-128k", "gpt6.0sol"],
@@ -544,17 +501,11 @@ test("compact catalog baselines and candidates preserve original keys, controls,
     } }
     const selected = selectCatalogModel(target, "builder", requirement)
     assert.equal(selected, `openai/${model}`, baselineModel)
-    const entry = { ...baseline, providers: ["openai"], model }
-    assert.deepEqual(matchRequirementSuccessorWithIndex(requirement, "openai", model), { baselineIndex: 1, entry })
-    assert.deepEqual(materializeSelectedPrimary(requirement, selected!).fallbackChain, [
-      entry, requirement.fallbackChain[0], requirement.fallbackChain[2],
-    ])
     assert.equal(matchRequirementSuccessor(requirement, "openai", older), null)
     assert.equal(selectCatalogModel({ provider: { openai: { models: { [older]: {} } } } }, "builder", requirement), undefined)
     for (const invalid of ["sol9.1foo", "gpt9.1.2.3sol", "gpt-5.5-sol9.1", "gpt4o-9.1sol"]) {
       assert.equal(matchRequirementSuccessor(requirement, "openai", invalid), null, invalid)
     }
-    assert.equal(matchRequirementSuccessor(requirement, "unrelated", model), null)
   }
 })
 

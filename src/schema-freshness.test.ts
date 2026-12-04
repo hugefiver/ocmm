@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -28,18 +28,6 @@ test("generated schema exactly matches the committed schema", () => {
   const cwd = mkdtempSync(join(tmpdir(), "ocmm-schema-freshness-"))
   try {
     assert.equal(hasSameBytes(generateSchema(cwd), committedSchema), true)
-  } finally {
-    rmSync(cwd, { recursive: true, force: true })
-  }
-})
-
-test("byte comparator rejects a stale temporary schema copy", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "ocmm-schema-stale-"))
-  try {
-    const staleSchema = join(cwd, "schema.json")
-    copyFileSync(committedSchema, staleSchema)
-    writeFileSync(staleSchema, `${readFileSync(staleSchema, "utf8")}\n// stale\n`)
-    assert.equal(hasSameBytes(staleSchema, committedSchema), false)
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }

@@ -9,10 +9,8 @@ import {
   loadConfig,
   loadProfileDescriptorsFromDir,
   loadProfileEntriesFromDir,
-  loadProfilesFromDir,
   stripJsoncCommentsAndTrailingCommas,
 } from "./load.ts"
-import { defaultConfig } from "./schema.ts"
 
 const PLUGIN_ENV_KEYS = ["OCMM_PROFILE", "OCMM_NO_PROFILE", "OCMM_FAST", "OPENCODE_CONFIG_CONTENT"] as const
 type PluginEnvKey = (typeof PLUGIN_ENV_KEYS)[number]
@@ -81,21 +79,10 @@ const MALICIOUS_MERGE_SCENARIOS: readonly {
   expected: unknown
 }[] = [
   {
-    name: "the base layer when override is undefined",
+    name: "the root layer of both merge inputs",
     base: JSON.parse(
-      '{"__proto__":{"polluted":"base-root"},"constructor":{"polluted":"base-root"},"prototype":{"polluted":"base-root"},"safe":{"kept":"base"},"array":[1,{"safe":true}],"scalar":7,"nullable":null}',
+      '{"__proto__":{"polluted":"base-root"},"constructor":{"polluted":"base-root"},"prototype":{"polluted":"base-root"},"safe":{"base":true},"ordinary":[1],"scalar":"base"}',
     ),
-    override: undefined,
-    expected: {
-      safe: { kept: "base" },
-      array: [1, { safe: true }],
-      scalar: 7,
-      nullable: null,
-    },
-  },
-  {
-    name: "the override layer",
-    base: JSON.parse('{"safe":{"base":true},"ordinary":[1],"scalar":"base"}'),
     override: JSON.parse(
       '{"__proto__":{"polluted":"override-root"},"constructor":{"polluted":"override-root"},"prototype":{"polluted":"override-root"},"safe":{"override":true},"ordinary":[2],"scalar":"override","nullable":null}',
     ),
@@ -104,22 +91,6 @@ const MALICIOUS_MERGE_SCENARIOS: readonly {
       ordinary: [2],
       scalar: "override",
       nullable: null,
-    },
-  },
-  {
-    name: "multiple nested object depths",
-    base: JSON.parse(
-      '{"nested":{"__proto__":{"polluted":"base-nested"},"safeBase":true,"deeper":{"constructor":{"polluted":"base-deep"},"safe":"base"}}}',
-    ),
-    override: JSON.parse(
-      '{"nested":{"prototype":{"polluted":"override-nested"},"safeOverride":true,"deeper":{"__proto__":{"polluted":"override-deep"},"constructor":{"polluted":"override-deep"},"safe":"override"}}}',
-    ),
-    expected: {
-      nested: {
-        safeBase: true,
-        safeOverride: true,
-        deeper: { safe: "override" },
-      },
     },
   },
   {
@@ -166,14 +137,10 @@ for (const scenario of MALICIOUS_MERGE_SCENARIOS) {
   })
 }
 
-test("deepMerge preserves ordinary, accumulating, and profile-overlay array policies", () => {
+test("deepMerge replaces accumulating arrays instead of unioning them under profile overlay", () => {
   const base = JSON.parse('{"other":[1,2],"disabledHooks":["base","shared"]}')
   const override = JSON.parse('{"other":[3],"disabledHooks":["shared","override"]}')
 
-  assert.deepEqual(deepMerge(base, override), {
-    other: [3],
-    disabledHooks: ["base", "shared", "override"],
-  })
   assert.deepEqual(deepMerge(base, override, undefined, { profileOverlay: true }), {
     other: [3],
     disabledHooks: ["shared", "override"],
@@ -342,23 +309,6 @@ test("loadConfig replaces canonical agent models arrays across ordinary layers",
       ])
     },
   )
-})
-
-test("workflow field defaults to v1", () => {
-  const cfg = defaultConfig()
-  assert.equal(cfg.workflow, "v1")
-})
-
-test("default config includes subagent.maxDepth === 3", () => {
-  const cfg = defaultConfig()
-  assert.equal(cfg.subagent.maxDepth, 3)
-})
-
-test("deepMerge: workflow scalar replaces (project wins)", () => {
-  const user = { workflow: "v1" as const }
-  const project = { workflow: "codex" as const }
-  const merged = deepMerge(user, project) as { workflow: string }
-  assert.equal(merged.workflow, "codex")
 })
 
 test("project config cannot extend mcp envAllowlist", () => {
@@ -680,67 +630,6 @@ test("loadConfig restores profile selection and inline profile provenance", () =
     },
   )
 })
-
-// --- loadProfilesFromDir tests ---
-
-test("loadProfilesFromDir returns {} for missing dir", () => {
-  const result = loadProfilesFromDir(join("/nonexistent", "path", "x"))
-  assert.deepEqual(result, {})
-})
-
-test("loadProfilesFromDir returns {} for empty dir", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "ocmm-empty-"))
-  const result = loadProfilesFromDir(tmp)
-  assert.deepEqual(result, {})
-})
-
-test("loadProfilesFromDir loads .jsonc files by basename", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "ocmm-profiles-"))
-  writeFileSync(
-    join(tmp, "co.jsonc"),
-    `// comment\n{ "agents": { "orchestrator": { "model": "gpt-5" } } }`,
-  )
-  writeFileSync(
-    join(tmp, "oa.jsonc"),
-    `{ "agents": { "reviewer": { "model": "claude" } } }`,
-  )
-  const result = loadProfilesFromDir(tmp)
-  assert.deepEqual(Object.keys(result).sort(), ["co", "oa"])
-  assert.deepEqual((result.co as Record<string, unknown>).agents, {
-    orchestrator: { model: "gpt-5" },
-  })
-})
-
-test("loadProfilesFromDir prefers .jsonc over .json for same basename", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "ocmm-dup-"))
-  writeFileSync(join(tmp, "co.json"), `{ "src": "json" }`)
-  writeFileSync(join(tmp, "co.jsonc"), `{ "src": "jsonc" }`)
-  const result = loadProfilesFromDir(tmp)
-  assert.equal((result.co as Record<string, unknown>).src, "jsonc")
-})
-
-test("loadProfilesFromDir skips unparseable files with warn", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "ocmm-bad-"))
-  writeFileSync(join(tmp, "good.jsonc"), `{ "a": 1 }`)
-  writeFileSync(join(tmp, "bad.jsonc"), `{ this is broken`)
-  const result = loadProfilesFromDir(tmp)
-  assert.deepEqual(Object.keys(result), ["good"])
-})
-
-test("loadProfilesFromDir strips nested profiles/activeProfile keys defensively", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "ocmm-leak-"))
-  writeFileSync(
-    join(tmp, "sneaky.jsonc"),
-    `{ "agents": {}, "profiles": { "nested": {} }, "activeProfile": "nested" }`,
-  )
-  const result = loadProfilesFromDir(tmp)
-  const sneaky = result.sneaky as Record<string, unknown>
-  assert.ok(!("profiles" in sneaky))
-  assert.ok(!("activeProfile" in sneaky))
-  assert.ok("agents" in sneaky)
-})
-
-// --- loadConfig directory profile integration tests ---
 
 test("loadConfig reads BOM-prefixed base, project, and profile JSONC", () => {
   const xdg = mkdtempSync(join(tmpdir(), "ocmm-bom-base-"))

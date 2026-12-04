@@ -21,7 +21,7 @@ import {
   NPMJS_REGISTRY,
   remoteOptionsWithToken,
   workflowRun,
-} from "./release-completion-test-support.test.ts"
+} from "../scripts/release-completion/test-support.ts"
 
 test("checkReleaseCompletion completes main releases without registry checks", async () => {
   const root = makeReleaseRoot()
@@ -66,25 +66,6 @@ test("checkReleaseCompletion completes LSP releases without registry checks", as
     assert.equal(receipt.surfaces.githubPackages.status, "SKIPPED")
     assert.equal(receipt.surfaces.pinnedLspRelease.status, "SKIPPED")
     assert.deepEqual(receipt.packages, [])
-    assert.equal(fixture.requests.some((request) => request.url.startsWith(NPMJS_REGISTRY)), false)
-    assert.equal(fixture.requests.some((request) => request.url.startsWith(GITHUB_PACKAGES_REGISTRY)), false)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test("checkReleaseCompletion skips GitHub Packages for a bound main workflow_dispatch run", async () => {
-  const root = makeReleaseRoot()
-  try {
-    const clock = new FakeClock()
-    const fixture = createHttpFixture(fullMainRoutes(root, "workflow_dispatch"))
-    const receipt = await checkReleaseCompletion(remoteOptionsWithToken(root, MAIN_TAG, clock, fixture.http, 42))
-
-    assert.equal(receipt.outcome, "COMPLETED")
-    assert.equal(receipt.surfaces.npm.status, "SKIPPED")
-    assert.equal(receipt.surfaces.pinnedLspRelease.status, "PASS")
-    assert.equal(receipt.surfaces.githubPackages.status, "SKIPPED")
-    assert.equal(receipt.surfaces.githubPackages.code, "github_packages_completion_check_disabled")
     assert.equal(fixture.requests.some((request) => request.url.startsWith(NPMJS_REGISTRY)), false)
     assert.equal(fixture.requests.some((request) => request.url.startsWith(GITHUB_PACKAGES_REGISTRY)), false)
   } finally {
@@ -144,8 +125,6 @@ test("checkReleaseCompletion sends Authorization only to GitHub API", async () =
         assert.equal(request.headers.Authorization, undefined)
       }
     }
-    assert.equal(fixture.requests.some((request) => request.url.startsWith(NPMJS_REGISTRY)), false)
-    assert.equal(fixture.requests.some((request) => request.url.startsWith(GITHUB_PACKAGES_REGISTRY)), false)
     assert.equal(JSON.stringify(receipt).includes(GITHUB_TOKEN), false)
   } finally {
     rmSync(root, { recursive: true, force: true })

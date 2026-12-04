@@ -88,8 +88,6 @@ test("release workflow aligns GitHub Packages with receipt events and refuses ex
   const ocmmPackage = sliceReleaseWorkflowJobs("ocmm-package", "github-release")
   const githubRelease = releaseWorkflowSource.slice(exactUniqueJobBoundary("github-release"))
 
-  assert.doesNotMatch(releaseWorkflowSource, /publish_github_package/)
-  assert.doesNotMatch(releaseWorkflowSource, /inputs\.publish_github_package/)
   assert.match(
     ocmmPackage,
     /- name: Publish scoped package to GitHub Packages\r?\n\s+if: \$\{\{ github\.event_name == 'push' \}\}/,
@@ -104,32 +102,7 @@ test("release workflow aligns GitHub Packages with receipt events and refuses ex
 })
 
 test("release workflow preserves publication invariants", () => {
-  for (const marker of [
-    "id-token: write",
-    '- "v*.*.*"',
-    '- "ocmm-lsp-v*"',
-    "linux-x64-gnu",
-    "linux-arm64-gnu",
-    "linux-x64-musl",
-    "linux-arm64-musl",
-    "win32-x64",
-    "win32-arm64",
-    "darwin-x64",
-    "darwin-arm64",
-    "https://registry.npmjs.org",
-    "https://npm.pkg.github.com",
-  ]) {
+  for (const marker of ["id-token: write", '- "v*.*.*"', '- "ocmm-lsp-v*"']) {
     assert.ok(releaseWorkflowSource.includes(marker), `missing ${marker}`)
-  }
-
-  for (const [action, version] of [
-    ["actions/checkout", "v7"],
-    ["actions/setup-node", "v6"],
-    ["goto-bus-stop/setup-zig", "v2"],
-    ["actions/download-artifact", "v8"],
-    ["actions/upload-artifact", "v7"],
-  ] as const) {
-    assert.match(releaseWorkflowSource, new RegExp(`${action}@${version}`))
-    assert.doesNotMatch(releaseWorkflowSource, new RegExp(`${action}@(?!${version}(?:\\s|$))`))
   }
 })

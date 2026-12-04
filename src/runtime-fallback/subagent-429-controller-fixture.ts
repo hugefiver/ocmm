@@ -1,5 +1,3 @@
-import assert from "node:assert/strict"
-
 import { defaultConfig } from "../config/schema.ts"
 import type { RuntimeFallbackConfig } from "../config/schema.ts"
 import type { FallbackCandidateBlocker } from "./fallback-state.ts"
@@ -10,45 +8,11 @@ import {
   type Subagent429DispatchInput,
   type Subagent429PreparedSwitch,
   type Subagent429OtherErrorInput,
-  type Subagent429Scheduler,
   type Subagent429Target,
 } from "./subagent-429-controller.ts"
+import { FakeScheduler } from "./event-handler-test-fixtures.ts"
 
-export type ScheduledTask = {
-  delayMs: number
-  run: () => Promise<void>
-  cancelled: boolean
-}
-
-export class FakeScheduler implements Subagent429Scheduler {
-  readonly tasks: ScheduledTask[] = []
-
-  schedule(delayMs: number, run: () => Promise<void>): () => void {
-    const task: ScheduledTask = { delayMs, run, cancelled: false }
-    this.tasks.push(task)
-    return () => {
-      task.cancelled = true
-    }
-  }
-
-  async run(index: number, includeCancelled = false): Promise<void> {
-    const task = this.tasks[index]
-    assert.ok(task)
-    if (!task.cancelled || includeCancelled) await task.run()
-  }
-}
-
-export function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise
-  })
-  return { promise, resolve }
-}
-
-export async function flush(): Promise<void> {
-  await new Promise<void>((resolve) => setImmediate(resolve))
-}
+export { FakeScheduler, deferred, flush } from "./event-handler-test-fixtures.ts"
 
 export function target(providerID = "provider-a", modelID = "model-a"): Subagent429Target {
   return { providerID, modelID, entry: { providers: [providerID], model: modelID } }

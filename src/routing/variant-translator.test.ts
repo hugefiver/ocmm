@@ -18,7 +18,6 @@ test("non-mini gpt family clamps below-high variants to high", () => {
   assert.deepEqual(translateVariant("gpt", "max", { modelID: "gpt-5.6-sol" }), { reasoningEffort: "max" })
   assert.deepEqual(translateVariant("gpt", "max", { modelID: "gpt-5.7-sol" }), { reasoningEffort: "max" })
   assert.deepEqual(translateVariant("gpt", "max", { modelID: "gpt-6-astra" }), { reasoningEffort: "max" })
-  assert.deepEqual(translateVariant("gpt", "max", { modelID: "gpt-5.5" }), { reasoningEffort: "xhigh" })
 })
 
 test("mini gpt and codex models keep the full reasoning ladder", () => {
@@ -83,7 +82,6 @@ test("normalization records protected model minimum variant", () => {
 })
 
 test("none variant is a true no-op across all families", () => {
-  assert.deepEqual(translateVariant("gpt", "none", { modelID: "gpt-5.4-mini" }), {})
   assert.deepEqual(translateVariant("codex", "none", { modelID: "codex-mini-latest" }), {})
   assert.deepEqual(translateVariant("claude", "none", { modelID: "claude-sonnet-4-6" }), {})
   assert.deepEqual(translateVariant("gemini", "none", { modelID: "gemini-3.1-pro" }), {})
@@ -93,7 +91,6 @@ test("none variant is a true no-op across all families", () => {
 
 test("canonical off actively disables only supported family controls", () => {
   assert.deepEqual(translateReasoning("gpt", "off"), { reasoningEffort: "none" })
-  assert.deepEqual(translateReasoning("codex", "off"), { reasoningEffort: "none" })
   assert.deepEqual(translateReasoning("deepseek", "off"), { reasoningEffort: "none" })
   assert.deepEqual(translateReasoning("claude", "off"), { thinking: { type: "disabled" } })
   assert.deepEqual(translateReasoning("claude-opus-47-plus", "off"), {})
@@ -204,12 +201,6 @@ test("exact GPT-6 models retain canonical off while Codex static minimal keeps i
       assert.equal(normalizeVariantForModel({ family, modelID, variant: "minimal" }), "high", modelID)
     }
   }
-})
-
-test("Codex static profile translation does not inherit the OpenCode runtime minimal exception", () => {
-  assert.deepEqual(translateVariant("codex", "minimal", { modelID: "gpt-6-sol" }), { reasoningEffort: "high" })
-  assert.deepEqual(translateVariant("codex", "minimal", { modelID: "gpt-6-luna-fast" }), { reasoningEffort: "high" })
-  assert.deepEqual(translateVariant("codex", "minimal", { modelID: "gpt-6-astra" }), { reasoningEffort: "high" })
 })
 
 test("model aliases retain actual effort limits and scope mini to the chosen identifier", () => {

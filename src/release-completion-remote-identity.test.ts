@@ -25,7 +25,7 @@ import {
   remoteOptions,
   tagRefUrl,
   workflowRun,
-} from "./release-completion-test-support.test.ts"
+} from "../scripts/release-completion/test-support.ts"
 
 test("checkReleaseCompletion peels an annotated tag and binds one main push run once", async () => {
   const root = makeReleaseRoot()

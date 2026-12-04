@@ -47,17 +47,21 @@ test("published category-default route retains the category max-variant policy",
   assert.equal(r.variant, "max")
 })
 
-test("category-default: documenting uses max variant for complex-task policy", () => {
-  const r = resolveModelRouting({
-    agentName: "documenting",
-    modelID: "k2p5",
-    providerID: "kimi-for-coding",
+for (const [agentName, providerID, modelID] of [
+  ["documenting", "kimi-for-coding", "k2p5"],
+  ["coding", "anthropic", "claude-sonnet-4-6"],
+  ["deep", "anthropic", "claude-opus-4-7"],
+  ["normal-task", "anthropic", "claude-sonnet-4-6"],
+  ["complex", "openai", "gpt-5.5"],
+] as const) {
+  test(`category-default: ${agentName} resolves its built-in chain entry with the max variant`, () => {
+    const r = resolveModelRouting({ agentName, modelID, providerID })
+    assert.ok(r)
+    assert.equal(r!.source, "category-default")
+    assert.equal(r!.entry.model, modelID)
+    assert.equal(r!.variant, "max")
   })
-  assert.ok(r)
-  assert.equal(r!.source, "category-default")
-  assert.equal(r!.entry.model, "k2p5")
-  assert.equal(r!.variant, "max")
-})
+}
 
 test("user category override beats built-in category", () => {
   const r = resolveModelRouting({
@@ -108,50 +112,4 @@ test("quick remains lightweight and can accept explicit low variant", () => {
   })
   assert.equal(r!.source, "category-default")
   assert.equal(r!.variant, "low")
-})
-
-test("category-default: coding resolves bounded code-edit category", () => {
-  const r = resolveModelRouting({
-    agentName: "coding",
-    modelID: "claude-sonnet-4-6",
-    providerID: "anthropic",
-  })
-  assert.ok(r)
-  assert.equal(r!.source, "category-default")
-  assert.equal(r!.entry.model, "claude-sonnet-4-6")
-  assert.equal(r!.variant, "max")
-})
-
-test("category-default: deep resolves autonomous delivery category", () => {
-  const r = resolveModelRouting({
-    agentName: "deep",
-    modelID: "claude-opus-4-7",
-    providerID: "anthropic",
-  })
-  assert.ok(r)
-  assert.equal(r!.source, "category-default")
-  assert.equal(r!.variant, "max")
-})
-
-test("category-default: normal-task resolves ordinary bounded task category", () => {
-  const r = resolveModelRouting({
-    agentName: "normal-task",
-    modelID: "claude-sonnet-4-6",
-    providerID: "anthropic",
-  })
-  assert.ok(r)
-  assert.equal(r!.source, "category-default")
-  assert.equal(r!.entry.model, "claude-sonnet-4-6")
-  assert.equal(r!.variant, "max")
-})
-
-test("category-default: complex resolves coordinated ordinary task category", () => {
-  const r = resolveModelRouting({
-    agentName: "complex",
-    modelID: "gpt-5.5",
-    providerID: "openai",
-  })
-  assert.ok(r)
-  assert.equal(r!.source, "category-default")
-  assert.equal(r!.variant, "max")
 })

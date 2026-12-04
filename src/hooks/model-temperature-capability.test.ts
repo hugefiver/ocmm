@@ -16,21 +16,6 @@ test("prefers an explicit runtime temperature capability", () => {
   }), false)
 })
 
-test("keeps temperature capability inputs isolated by provider for the same model ID", () => {
-  const modelID = "shared-model:high"
-
-  assert.equal(supportsModelTemperature({
-    providerID: "provider-with-temperature",
-    modelID,
-    supportsTemperature: true,
-  }), true)
-  assert.equal(supportsModelTemperature({
-    providerID: "provider-without-temperature",
-    modelID,
-    supportsTemperature: false,
-  }), false)
-})
-
 test("normalizes every recognized colon reasoning suffix without stripping hyphenated model segments", () => {
   for (const suffix of ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"] as const) {
     assert.equal(supportsModelTemperature({

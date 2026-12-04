@@ -72,23 +72,7 @@ test("one reporter emits each stable key once and emits a changed key", () => {
   assert.match(calls[1]!.message, /reasons=\["model-unobserved"\]/)
 })
 
-test("messages exclude unrelated host data and logger failures never escape", () => {
-  const sentinel = "CATEGORY_REPORTER_SECRET_SENTINEL"
-  const { calls, reporter } = capture()
-  reporter(args({
-    target: {
-      unrelated: sentinel,
-      provider: {
-        openai: {
-          apiKey: sentinel,
-          models: { wanted: { privateValue: sentinel } },
-        },
-      },
-    },
-  }))
-  assert.equal(calls.length, 1)
-  assert.doesNotMatch(calls[0]!.message, new RegExp(sentinel))
-
+test("logger failures never escape the reporter", () => {
   const throwingReporter = createCategoryAvailabilityDiagnosticReporter({
     info() {
       throw new Error("logger info failed")

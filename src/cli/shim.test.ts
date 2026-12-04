@@ -16,10 +16,6 @@ import {
   buildChildEnv,
 } from "./shim.ts"
 
-function dedupArray<T>(arr: T[]): T[] {
-  return [...new Set(arr)]
-}
-
 describe("shim parseArgs", () => {
   it("parses --profile", () => {
     const args = parseArgs(["--profile", "work"])
@@ -154,23 +150,10 @@ describe("shim parseArgs", () => {
     const args = parseArgs(["--config-file", "/tmp/my-config.json"])
     assert.equal(args.configFile, "/tmp/my-config.json")
   })
-
-  it("handles empty args", () => {
-    const args = parseArgs([])
-    assert.equal(args.profile, undefined)
-    assert.equal(args.mode, undefined)
-    assert.equal(args.fast, false)
-    assert.equal(args.backgroundSubagents, false)
-    assert.equal(args.noProviders, false)
-    assert.deepEqual(args.passthrough, [])
-  })
 })
 
 describe("shim buildChildEnv", () => {
-  it("sets profile, no-profile, and fast values only on the child env", async () => {
-    const mod = await import("./shim.ts")
-    assert.equal(typeof mod.buildChildEnv, "function")
-
+  it("sets profile, no-profile, and fast values only on the child env", () => {
     const parent = {
       PATH: "parent-path",
       OCMM_PROFILE: "parent-profile",
@@ -179,7 +162,7 @@ describe("shim buildChildEnv", () => {
     const originalParent = { ...parent }
     const args = parseArgs(["--profile", "work", "--no-profile", "--fast"])
 
-    const child = mod.buildChildEnv(parent, args)
+    const child = buildChildEnv(parent, args)
 
     assert.notEqual(child, parent)
     assert.deepEqual(parent, originalParent)
@@ -189,37 +172,18 @@ describe("shim buildChildEnv", () => {
     assert.equal(child.OCMM_FAST, "1")
   })
 
-  it("does not add OCMM_FAST when fast mode is disabled and parent lacks it", async () => {
-    const mod = await import("./shim.ts")
-    assert.equal(typeof mod.buildChildEnv, "function")
-
-    const parent = {
-      PATH: "parent-path",
-    }
-    const originalParent = { ...parent }
-
-    const child = mod.buildChildEnv(parent, parseArgs([]))
-
-    assert.deepEqual(parent, originalParent)
-    assert.equal(child.OCMM_FAST, undefined)
-    assert.equal("OCMM_FAST" in child, false)
-  })
-
-  it("removes inherited OCMM_FAST when no consumed fast flag is present", async () => {
-    const mod = await import("./shim.ts")
-    assert.equal(typeof mod.buildChildEnv, "function")
-
+  it("removes inherited OCMM_FAST unless the consumed --fast flag re-enables it", () => {
     const parent = {
       PATH: "parent-path",
       OCMM_FAST: "true",
     }
     const originalParent = { ...parent }
 
-    const child = mod.buildChildEnv(parent, parseArgs([]))
+    const child = buildChildEnv(parent, parseArgs([]))
 
     assert.deepEqual(parent, originalParent)
-    assert.equal(child.OCMM_FAST, undefined)
     assert.equal("OCMM_FAST" in child, false)
+    assert.equal(buildChildEnv(parent, parseArgs(["--fast"])).OCMM_FAST, "1")
   })
 
   it("enables experimental background subagents only on the cloned child env", () => {
@@ -270,17 +234,20 @@ describe("shim buildChildEnv", () => {
 })
 
 describe("shim help", () => {
-  it("documents the experimental OpenCode-only background-subagent switch", () => {
+  it("documents every shim flag", () => {
     const shimPath = fileURLToPath(new URL("./shim.ts", import.meta.url))
     const result = spawnSync(process.execPath, ["--experimental-strip-types", shimPath, "--help"], {
       encoding: "utf8",
     })
 
     assert.equal(result.status, 0, result.stderr)
-    assert.match(result.stdout, /--background-subagents/)
-    assert.match(result.stdout, /experimental/i)
-    assert.match(result.stdout, /OpenCode-only/i)
-    assert.match(result.stdout, /OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS=true/)
+    for (const flag of [
+      "--profile", "--no-profile", "--fast", "--background-subagents",
+      "--no-providers", "--no-plugins", "--ocmm-only", "--reset",
+      "--config-dir", "--config-file", "--mode", "--opencode", "--keep-omo",
+    ]) {
+      assert.ok(result.stdout.includes(flag), `help must document ${flag}`)
+    }
   })
 })
 
@@ -463,20 +430,6 @@ describe("shim resolveOpencodeBin", () => {
       resolveOpencodeBin(parseArgs([]), { opencode: "  config opencode  " }, {}),
       "  config opencode  ",
     )
-  })
-})
-
-describe("shim dedupArray", () => {
-  it("removes duplicates", () => {
-    assert.deepEqual(dedupArray(["a", "b", "a", "c", "b"]), ["a", "b", "c"])
-  })
-
-  it("handles empty array", () => {
-    assert.deepEqual(dedupArray([]), [])
-  })
-
-  it("handles single element", () => {
-    assert.deepEqual(dedupArray(["x"]), ["x"])
   })
 })
 

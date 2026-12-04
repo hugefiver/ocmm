@@ -16,7 +16,7 @@ import {
   sha256,
   validateStaged,
   writeValidStagedAssets,
-} from "./release-completion-test-support.test.ts"
+} from "../scripts/release-completion/test-support.ts"
 
 test("parseReleaseTarget accepts only exact local main and LSP stable tags", () => {
   const root = makeReleaseRoot()

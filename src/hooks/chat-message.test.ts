@@ -202,22 +202,6 @@ test("v1 workflow queues skills plus one-shot slash command", async () => {
   assert.doesNotMatch(afterNextMessage, /audit\/deepwork loop protocol/)
 })
 
-test("system.transform prepends queued skills to system array", async () => {
-  const cfg = { ...defaultConfig(), workflow: "v1" as const }
-  const msgHandler = createChatMessageHandler({
-    getConfig: () => cfg,
-    getV1SkillBriefs: () => "SKILL TEXT",
-  })
-  const sysHandler = createSystemTransformHandler({ getConfig: () => ({ disabledHooks: ["commit-guard-injector"] }) as unknown as OcmmConfig })
-  clearSessionIntent("s5")
-  await msgHandler(makeInput({ sessionID: "s5" }), makeOutput())
-  const sysOutput: { system: string[] } = { system: ["base prompt"] }
-  await sysHandler({ sessionID: "s5" }, sysOutput)
-  assert.equal(sysOutput.system.length, 2)
-  assert.ok(sysOutput.system[0]!.includes("SKILL TEXT"))
-  assert.equal(sysOutput.system[1], "base prompt")
-})
-
 test("system.transform tolerates string system shape", async () => {
   const cfg = { ...defaultConfig(), workflow: "v1" as const }
   const msgHandler = createChatMessageHandler({
@@ -323,32 +307,6 @@ test("system.transform builds string systems idempotently", async () => {
   assert.equal((output.system as string).split(guard).length - 1, 1)
 })
 
-test("system.transform independently builds distinct outputs for one session", async () => {
-  const sessionID = "ses_distinct_outputs"
-  const cfg = { ...defaultConfig(), workflow: "v1" as const }
-  const msgHandler = createChatMessageHandler({
-    getConfig: () => cfg,
-    getV1SkillBriefs: () => "SKILL TEXT",
-  })
-  const handler = createSystemTransformHandler({ getConfig: () => ({ disabledHooks: [] }) as unknown as OcmmConfig })
-  clearSessionIntent(sessionID)
-  await msgHandler(makeInput({ sessionID }), makeOutput())
-  const first = { system: ["FIRST"] }
-  const second = { system: ["SECOND"] }
-
-  await handler({ sessionID }, first)
-  await handler({ sessionID }, second)
-
-  const prompt = getSessionPrompt(sessionID)
-  assert.ok(prompt)
-  const guard = first.system.at(-1)
-  assert.ok(guard)
-  for (const output of [first, second]) {
-    assert.equal(output.system.filter((part) => part === prompt).length, 1)
-    assert.equal(output.system.filter((part) => part === guard).length, 1)
-  }
-})
-
 test("system.transform only treats exact array boundaries as owned blocks", async () => {
   const sessionID = "ses_middle_blocks"
   const cfg = { ...defaultConfig(), workflow: "v1" as const }
@@ -400,104 +358,40 @@ test("system.transform tolerates getConfig throwing", async () => {
   assert.equal(output.system[0], "ORIGINAL")
 })
 
-// --- SessionIntentStore isolation tests ---
-
-test("createSessionIntentStore returns isolated maps", () => {
-  const storeA = createSessionIntentStore()
-  const storeB = createSessionIntentStore()
-
-  storeA.getOrInit("s1").prompts.push("from-a")
-  storeB.getOrInit("s1").prompts.push("from-b")
-
-  const promptA = storeA.getSessionPrompt("s1")
-  const promptB = storeB.getSessionPrompt("s1")
-
-  assert.ok(promptA!.includes("from-a"))
-  assert.ok(!promptA!.includes("from-b"))
-  assert.ok(promptB!.includes("from-b"))
-  assert.ok(!promptB!.includes("from-a"))
-})
-
-test("independent stores do not share v1SkillsQueued state", async () => {
+test("session intent stores are isolated from each other and from the default store", async () => {
   const cfg = { ...defaultConfig(), workflow: "v1" as const }
   const storeA = createSessionIntentStore()
   const storeB = createSessionIntentStore()
+  const handlerA = createChatMessageHandler({ getConfig: () => cfg, getV1SkillBriefs: () => "SKILL-A", store: storeA })
+  const handlerB = createChatMessageHandler({ getConfig: () => cfg, getV1SkillBriefs: () => "SKILL-B", store: storeB })
+  const sessionID = "shared-session"
 
-  const handlerA = createChatMessageHandler({
-    getConfig: () => cfg,
-    getV1SkillBriefs: () => "SKILL-A",
-    store: storeA,
-  })
-  const handlerB = createChatMessageHandler({
-    getConfig: () => cfg,
-    getV1SkillBriefs: () => "SKILL-B",
-    store: storeB,
-  })
+  await handlerA(makeInput({ sessionID }), makeOutput("/ralph-loop Fix from A"))
+  assert.equal(storeA.getOrInit(sessionID).v1SkillsQueued, true)
+  assert.equal(storeB.getOrInit(sessionID).v1SkillsQueued, false)
+  await handlerB(makeInput({ sessionID }), makeOutput("/ralph-loop Fix from B"))
+  assert.equal(storeB.getOrInit(sessionID).v1SkillsQueued, true)
 
-  // Queue skills via handler A — should NOT set v1SkillsQueued in store B
-  await handlerA(makeInput({ sessionID: "shared-session" }), makeOutput())
-  assert.equal(storeA.getOrInit("shared-session").v1SkillsQueued, true)
-  assert.equal(storeB.getOrInit("shared-session").v1SkillsQueued, false)
+  const promptA = storeA.getSessionPrompt(sessionID)
+  const promptB = storeB.getSessionPrompt(sessionID)
+  for (const [prompt, own, other] of [
+    [promptA, ["SKILL-A", "Fix from A"], ["SKILL-B", "Fix from B"]],
+    [promptB, ["SKILL-B", "Fix from B"], ["SKILL-A", "Fix from A"]],
+  ] as const) {
+    assert.ok(prompt)
+    for (const text of own) assert.ok(prompt.includes(text), text)
+    for (const text of other) assert.ok(!prompt.includes(text), text)
+  }
 
-  // Handler B should now queue its own skills (first time for store B)
-  await handlerB(makeInput({ sessionID: "shared-session" }), makeOutput())
-  assert.equal(storeB.getOrInit("shared-session").v1SkillsQueued, true)
+  storeA.clearSessionIntent(sessionID)
+  assert.equal(storeA.getSessionPrompt(sessionID), null)
+  assert.ok(storeB.getSessionPrompt(sessionID)!.includes("Fix from B"))
 
-  const promptA = storeA.getSessionPrompt("shared-session")
-  const promptB = storeB.getSessionPrompt("shared-session")
-  assert.ok(promptA!.includes("SKILL-A"))
-  assert.ok(!promptA!.includes("SKILL-B"))
-  assert.ok(promptB!.includes("SKILL-B"))
-  assert.ok(!promptB!.includes("SKILL-A"))
-})
-
-test("independent stores do not share once-prompts (slash commands)", async () => {
-  const cfg = { ...defaultConfig(), workflow: "codex" as const }
-  const storeA = createSessionIntentStore()
-  const storeB = createSessionIntentStore()
-
-  const handlerA = createChatMessageHandler({ getConfig: () => cfg, store: storeA })
-  const handlerB = createChatMessageHandler({ getConfig: () => cfg, store: storeB })
-
-  // Queue a slash command via handler A
-  await handlerA(makeInput({ sessionID: "s-cmd" }), makeOutput("/ralph-loop Fix from A"))
-  // Then queue a different slash command via handler B (should NOT clear A's once-prompt)
-  await handlerB(makeInput({ sessionID: "s-cmd" }), makeOutput("/ralph-loop Fix from B"))
-
-  // Both stores should have their respective commands queued
-  const promptA = storeA.getSessionPrompt("s-cmd")
-  const promptB = storeB.getSessionPrompt("s-cmd")
-
-  assert.ok(promptA!.includes("Fix from A"))
-  assert.ok(promptB!.includes("Fix from B"))
-})
-
-test("clearSessionIntent on store A does not affect store B", () => {
-  const storeA = createSessionIntentStore()
-  const storeB = createSessionIntentStore()
-
-  storeA.getOrInit("s1").prompts.push("a-data")
-  storeB.getOrInit("s1").prompts.push("b-data")
-
-  storeA.clearSessionIntent("s1")
-
-  assert.equal(storeA.getSessionPrompt("s1"), null)
-  assert.ok(storeB.getSessionPrompt("s1")!.includes("b-data"))
-})
-
-test("default store (compatibility wrappers) is independent from created stores", () => {
-  const custom = createSessionIntentStore()
-
-  // Use the compatibility wrapper
-  clearSessionIntent("compat-test")
-  getSessionPrompt("compat-test") // initializes default store
-
-  custom.getOrInit("compat-test").prompts.push("custom-data")
-
-  // Default store should be empty
-  assert.equal(getSessionPrompt("compat-test"), null)
-  // Custom store should have its data
-  assert.ok(custom.getSessionPrompt("compat-test")!.includes("custom-data"))
+  clearSessionIntent("default-store")
+  assert.equal(getSessionPrompt("default-store"), null)
+  storeA.getOrInit("default-store").prompts.push("custom-data")
+  assert.equal(getSessionPrompt("default-store"), null)
+  assert.ok(storeA.getSessionPrompt("default-store")!.includes("custom-data"))
 })
 
 test("injected store: chat+transform share custom store, default transform is isolated", async () => {

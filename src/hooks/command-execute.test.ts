@@ -42,32 +42,17 @@ test("/idle-continuation off sets session override false", async () => {
   assert.ok(output.parts.length > 0)
 })
 
-test("/idle-continuation status reports current state", async () => {
+test("/idle-continuation status (and no args) reports current state without overriding", async () => {
   const state = createIdleContinuationState()
   state.globalEnabled = true
   const handler = createCommandExecuteHandler({ idleState: state })
-  const output = makeOutput()
-  await handler(makeInput("idle-continuation", "status", "ses_1"), output)
-  assert.ok(output.parts.length > 0)
-  assert.ok(output.parts[0].text?.includes("enabled"))
-})
-
-test("/idle-continuation with no args defaults to status", async () => {
-  const state = createIdleContinuationState()
-  const handler = createCommandExecuteHandler({ idleState: state })
-  const output = makeOutput()
-  await handler(makeInput("idle-continuation", "", "ses_1"), output)
-  assert.equal(state.sessionOverrides.size, 0)
-  assert.ok(output.parts.length > 0)
-})
-
-test("/idle-continuation on overrides global false", async () => {
-  const state = createIdleContinuationState()
-  state.globalEnabled = false
-  const handler = createCommandExecuteHandler({ idleState: state })
-  const output = makeOutput()
-  await handler(makeInput("idle-continuation", "on", "ses_1"), output)
-  assert.equal(state.sessionOverrides.get("ses_1"), true)
+  for (const args of ["status", ""]) {
+    const output = makeOutput()
+    await handler(makeInput("idle-continuation", args, "ses_1"), output)
+    assert.ok(output.parts.length > 0, args)
+    assert.ok(output.parts[0].text?.includes("enabled"), args)
+    assert.equal(state.sessionOverrides.size, 0, args)
+  }
 })
 
 test("status reports session override source when override exists", async () => {
@@ -89,28 +74,16 @@ test("unknown argument produces usage message", async () => {
   assert.ok(output.parts[0].text?.includes("on|off|status"))
 })
 
-test("ralph-loop enables idle continuation for the session", async () => {
-  const state = createIdleContinuationState()
-  const handler = createCommandExecuteHandler({ idleState: state })
-  const output = makeOutput()
-  await handler(makeInput("ralph-loop", "ship the fix", "ses_1"), output)
-  assert.equal(state.sessionOverrides.get("ses_1"), true)
-  assert.equal(output.parts.length, 0)
-})
-
-test("audit-loop enables idle continuation for the session", async () => {
-  const state = createIdleContinuationState()
-  const handler = createCommandExecuteHandler({ idleState: state })
-  await handler(makeInput("audit-loop", "verify all", "ses_1"), makeOutput())
-  assert.equal(state.sessionOverrides.get("ses_1"), true)
-})
-
-test("dwloop enables idle continuation for the session", async () => {
-  const state = createIdleContinuationState()
-  const handler = createCommandExecuteHandler({ idleState: state })
-  await handler(makeInput("dwloop", "finish task", "ses_1"), makeOutput())
-  assert.equal(state.sessionOverrides.get("ses_1"), true)
-})
+for (const command of ["ralph-loop", "audit-loop", "dwloop"]) {
+  test(`${command} enables idle continuation for the session`, async () => {
+    const state = createIdleContinuationState()
+    const handler = createCommandExecuteHandler({ idleState: state })
+    const output = makeOutput()
+    await handler(makeInput(command, "argument", "ses_1"), output)
+    assert.equal(state.sessionOverrides.get("ses_1"), true)
+    assert.equal(output.parts.length, 0)
+  })
+}
 
 test("loop command overrides a prior explicit off", async () => {
   const state = createIdleContinuationState()

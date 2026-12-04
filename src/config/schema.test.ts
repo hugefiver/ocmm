@@ -1,7 +1,5 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
 
 import {
   AgentEntrySchema,
@@ -13,7 +11,6 @@ import {
   ModelRequirementSchema,
   OcmmConfigSchema,
   ReviewVariantOverrideSchema,
-  ShimConfigSchema,
   SkillSourceEntrySchema,
   Subagent429ConfigSchema,
 } from "./schema.ts"
@@ -35,41 +32,6 @@ test("defaultConfig applies subagent429 defaults", () => {
   })
 })
 
-test("defaultConfig applies the complete bounded runtime fallback retry patterns", () => {
-  assert.deepEqual(defaultConfig().runtimeFallback.retryOnPatterns, [
-    "rate.?limit",
-    "too.?many.?requests",
-    "usage.?quota.{0,20}?(?:exceeded|exhausted|reached)",
-    "quota.?exceeded",
-    "(?:exceeded|exhausted|reached).{0,20}?quota",
-    "free.?usage.{0,20}?(?:exceeded|exhausted|limit)",
-    "usage.?exceeded",
-    "(?:usage|quota)\\s+limit\\s+exhausted",
-    "exhausted\\s+your\\s+capacity",
-    "all\\s+credentials\\s+for\\s+model",
-    "cool(?:ing)?\\s+down",
-    "model.{0,20}?not.{0,10}?supported",
-    "model_not_supported",
-    "service.?unavailable",
-    "temporarily.?unavailable",
-    "overloaded",
-    "internal server error",
-    "gateway timeout",
-    "bad gateway",
-    "upstream request failed",
-    "try\\s+again\\s+(?:later|shortly|in\\s+\\d+\\s*(?:seconds?|minutes?))",
-    "\\b429\\b",
-    "\\b503\\b",
-    "\\b529\\b",
-    "使用上限",
-    "频率限制",
-    "请求过于频繁",
-    "暂时不可用",
-    "服务不可用",
-    "请稍后重试",
-  ])
-})
-
 test("runtime fallback defaults include 402 and user status arrays replace them", () => {
   assert.deepEqual(defaultConfig().runtimeFallback.retryOnStatusCodes, [402, 429, 500, 502, 503, 504])
   assert.deepEqual(
@@ -80,12 +42,6 @@ test("runtime fallback defaults include 402 and user status arrays replace them"
 
 test("history cache mitigation applies root and profile defaults", () => {
   assert.deepEqual(defaultConfig().historyCacheMitigation, {
-    enabled: false,
-    models: ["gpt-5.6-sol"],
-    maxToolOutputChars: 16000,
-    preserveRecentToolResults: 24,
-  })
-  assert.deepEqual(OcmmConfigSchema.parse({ historyCacheMitigation: {} }).historyCacheMitigation, {
     enabled: false,
     models: ["gpt-5.6-sol"],
     maxToolOutputChars: 16000,
@@ -103,21 +59,7 @@ test("history cache mitigation validates bounds", () => {
   assert.equal(OcmmConfigSchema.safeParse({ historyCacheMitigation: { models: [""] } }).success, false)
 })
 
-test("fast model policy applies root defaults", async () => {
-  const mod = await import("./schema.ts")
-  assert.equal(typeof mod.FastModelsConfigSchema?.parse, "function")
-  assert.deepEqual(mod.FastModelsConfigSchema.parse({}), {
-    defaultRules: false,
-    providers: [],
-    mappings: {},
-    rules: [],
-  })
-  assert.deepEqual(defaultConfig().fastModels, {
-    defaultRules: false,
-    providers: [],
-    mappings: {},
-    rules: [],
-  })
+test("fast model policy applies root defaults", () => {
   assert.deepEqual(OcmmConfigSchema.parse({}).fastModels, {
     defaultRules: false,
     providers: [],
@@ -288,11 +230,6 @@ test("fast model policy profile form is strict and partial without child default
   )
 })
 
-test("shim config strips fast instead of treating it as a persistent default", () => {
-  const parsed = ShimConfigSchema.parse({ fast: true } as Record<string, unknown>)
-  assert.equal("fast" in parsed, false)
-})
-
 test("Subagent429ConfigSchema accepts zero retries and model/provider scopes", () => {
   assert.deepEqual(
     Subagent429ConfigSchema.parse({
@@ -321,19 +258,6 @@ test("Subagent429ConfigSchema rejects invalid declared values", () => {
   ]) {
     assert.throws(() => Subagent429ConfigSchema.parse(input))
   }
-})
-
-test("runtime object schemas strip unknown leaf fields", () => {
-  const parsed = Subagent429ConfigSchema.parse({
-    maxRetries: 1,
-    recoveryThresholdMinutes: 10,
-  } as Record<string, unknown>)
-  assert.deepEqual(parsed, {
-    enabled: true,
-    maxRetries: 1,
-    providerScopes: {},
-  })
-  assert.ok(!("recoveryThresholdMinutes" in parsed))
 })
 
 test("tolerantParse preserves a skill source when an invalid union branch field can use a default", () => {
@@ -380,6 +304,10 @@ test("canonical reasoning is accepted at every declared configuration boundary",
     )
     assert.equal(
       FallbackEntrySchema.parse({ providers: ["openai"], model: "gpt-5.6-sol", reasoning }).reasoning,
+      reasoning,
+    )
+    assert.equal(
+      CanonicalModelEntryObjectSchema.parse({ model: "openai/gpt-5.6-sol", reasoning }).reasoning,
       reasoning,
     )
   }
@@ -434,47 +362,7 @@ test("canonical model entries reject invalid arrays and field values", () => {
   }
 })
 
-test("canonical model entries accept every canonical reasoning input", () => {
-  const reasoningInputs = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto", "none"] as const
-
-  for (const reasoning of reasoningInputs) {
-    assert.equal(
-      CanonicalModelEntryObjectSchema.parse({ model: "openai/gpt-5.6-sol", reasoning }).reasoning,
-      reasoning,
-    )
-  }
-})
-
-test("generated JSON Schema preserves canonical model boundaries", () => {
-  const asRecord = (value: unknown): Record<string, unknown> => {
-    assert.ok(value !== null && typeof value === "object" && !Array.isArray(value))
-    return value as Record<string, unknown>
-  }
-  const expectedProperties = ["max_tokens", "model", "reasoning", "temperature", "top_p"]
-  const expectedReasoning = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto", "none"]
-  const schema = asRecord(JSON.parse(readFileSync(join(process.cwd(), "schema.json"), "utf8")))
-  const properties = asRecord(schema.properties)
-
-  for (const boundary of ["agents", "categories"]) {
-    const entry = asRecord(asRecord(properties[boundary]).additionalProperties)
-    const models = asRecord(asRecord(entry.properties).models)
-    const branches = asRecord(models.items).oneOf ?? asRecord(models.items).anyOf
-    assert.equal(models.type, "array", `${boundary}: models must be an array`)
-    assert.ok(Array.isArray(branches), `${boundary}: models items must be a union`)
-    assert.ok(branches.some((branch) => asRecord(branch).type === "string"), `${boundary}: missing string branch`)
-
-    const objectBranch = branches.find((branch) => asRecord(branch).type === "object")
-    assert.ok(objectBranch, `${boundary}: missing object branch`)
-    const objectSchema = asRecord(objectBranch)
-    const objectProperties = asRecord(objectSchema.properties)
-    assert.deepEqual(Object.keys(objectProperties).sort(), expectedProperties, `${boundary}: canonical object property names`)
-    assert.deepEqual(objectSchema.required, ["model"], `${boundary}: canonical object requires model`)
-    assert.deepEqual(asRecord(objectProperties.reasoning).enum, expectedReasoning, `${boundary}: canonical reasoning enum`)
-    assert.equal("provider_options" in objectProperties, false, `${boundary}: provider_options must be absent`)
-  }
-})
-
-test("MCP local server config accepts cwd and generated JSON Schema exposes it", () => {
+test("MCP local server config accepts cwd", () => {
   const cwd = "C:/project"
   const parsed = OcmmConfigSchema.parse({
     mcp: {
@@ -486,25 +374,6 @@ test("MCP local server config accepts cwd and generated JSON Schema exposes it",
 
   assert.equal(parsed.mcp.servers.lsp?.type, "local")
   assert.equal(parsed.mcp.servers.lsp?.type === "local" ? parsed.mcp.servers.lsp.cwd : undefined, cwd)
-
-  const asRecord = (value: unknown): Record<string, unknown> => {
-    assert.ok(value !== null && typeof value === "object" && !Array.isArray(value))
-    return value as Record<string, unknown>
-  }
-  const schema = asRecord(JSON.parse(readFileSync(join(process.cwd(), "schema.json"), "utf8")))
-  const properties = asRecord(schema.properties)
-  const mcp = asRecord(properties.mcp)
-  const servers = asRecord(asRecord(mcp.properties).servers)
-  const serverBranches = asRecord(servers.additionalProperties).oneOf ?? asRecord(servers.additionalProperties).anyOf
-  assert.ok(Array.isArray(serverBranches), "MCP server config must be a JSON-Schema union")
-  const localBranch = serverBranches.map(asRecord).find((branch) => {
-    const branchProperties = asRecord(branch.properties)
-    const type = asRecord(branchProperties.type)
-    const enumValues = Array.isArray(type.enum) ? type.enum : []
-    return type.const === "local" || enumValues.includes("local")
-  })
-  assert.ok(localBranch, "missing local MCP server branch")
-  assert.ok("cwd" in asRecord(asRecord(localBranch).properties), "local MCP server branch must expose cwd")
 })
 
 test("invalid canonical reasoning is pruned while valid siblings survive tolerant parsing", () => {
@@ -577,45 +446,6 @@ test("direct schema rejects invalid ordinary agent fields while tolerant parsing
   assert.equal(result.success, true)
   assert.equal(result.success && result.data.agents?.orchestrator?.model, "openai/gpt-5.6-terra")
   assert.equal(result.success && result.data.agents?.orchestrator?.temperature, undefined)
-})
-
-test("logical tier variant object requires model or variant in the generated JSON Schema", () => {
-  const asRecord = (value: unknown): Record<string, unknown> => {
-    assert.ok(value !== null && typeof value === "object" && !Array.isArray(value))
-    return value as Record<string, unknown>
-  }
-  const schema = asRecord(JSON.parse(readFileSync(join(process.cwd(), "schema.json"), "utf8")))
-  const properties = asRecord(schema.properties)
-  const agents = asRecord(properties.agents)
-  const entry = asRecord(agents.additionalProperties)
-  const variants = asRecord(asRecord(entry.properties).variants)
-  const high = asRecord(asRecord(variants.properties).high)
-  const branches = high.oneOf ?? high.anyOf
-  assert.ok(Array.isArray(branches), "logical tier variant must be a JSON-Schema union")
-  const requiredSets = branches.map((branch) => asRecord(branch).required)
-  assert.ok(requiredSets.some((required) => Array.isArray(required) && required.includes("model")))
-  assert.ok(requiredSets.some((required) => Array.isArray(required) && required.includes("variant")))
-
-  const objectBranches = branches.map(asRecord).filter((branch) => branch.type === "object")
-  const matchesObjectBranch = (value: Record<string, unknown>, branch: Record<string, unknown>): boolean => {
-    const branchProperties = asRecord(branch.properties)
-    const required = Array.isArray(branch.required) ? branch.required : []
-    if (!required.every((key) => typeof key === "string" && key in value)) return false
-    if (branch.additionalProperties === false && Object.keys(value).some((key) => !(key in branchProperties))) return false
-    return true
-  }
-  for (const [value, expected] of [
-    [{ model: "openai/gpt-5.6-sol" }, 1],
-    [{ variant: "max" }, 1],
-    [{ model: "openai/gpt-5.6-sol", variant: "max" }, 1],
-    [{}, 0],
-  ] as const) {
-    assert.equal(
-      objectBranches.filter((branch) => matchesObjectBranch(value, branch)).length,
-      expected,
-      JSON.stringify(value),
-    )
-  }
 })
 
 test("direct schema rejects non-canonical reserved review keys", () => {

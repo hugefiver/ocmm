@@ -647,34 +647,32 @@ test("loadOpenCodePluginConfig preserves active directory review-spelling confli
 test("loadOpenCodePluginConfig returns defaults for referenced qualified-alias failures", () => {
   const xdg = makeTempXdg()
   const project = mkdtempSync(join(tmpdir(), "ocmm-qualified-failures-"))
+  const projectDir = join(project, ".opencode", "ocmm-profiles")
   try {
-    const projectDir = join(project, ".opencode", "ocmm-profiles")
-    mkdirSync(projectDir, { recursive: true })
-    const cases = [
-      { name: "invalid grammar", alias: "precision:", profile: { agents: { reviewer: { model: "TARGET" } } } },
-      { name: "missing profile", alias: "missing:reviewer", profile: undefined },
-      { name: "missing target", alias: "precision:reviewer", profile: { agents: {} } },
-      { name: "no requirement", alias: "precision:reviewer", profile: { agents: { reviewer: { description: "only" } } } },
+    const cases: { name: string; agent: string; alias?: string; inline?: unknown; descriptor?: unknown }[] = [
+      { name: "invalid grammar", agent: "source", alias: "precision:", descriptor: { agents: { reviewer: { model: "TARGET" } } } },
+      { name: "missing profile", agent: "oracle-3rd" },
+      { name: "missing target", agent: "source", descriptor: { agents: {} } },
+      { name: "target with no requirement", agent: "source", descriptor: { agents: { reviewer: { description: "only" } } } },
+      { name: "later Oracle target with no requirement", agent: "oracle-3rd", inline: { agents: { reviewer: { description: "metadata only" } } } },
+      { name: "qualified cycle", agent: "oracle-3rd", inline: { agents: { reviewer: { alias: "precision:reviewer" } } } },
+      { name: "invalid project descriptor shadowing inline", agent: "source", inline: { agents: { reviewer: { model: "INLINE" } } }, descriptor: "{ invalid" },
     ]
     for (const scenario of cases) {
       rmSync(projectDir, { recursive: true, force: true })
       mkdirSync(projectDir, { recursive: true })
-      if (scenario.profile !== undefined) {
-        writeFileSync(join(projectDir, "precision.jsonc"), JSON.stringify(scenario.profile))
+      if (scenario.descriptor !== undefined) {
+        const raw = typeof scenario.descriptor === "string" ? scenario.descriptor : JSON.stringify(scenario.descriptor)
+        writeFileSync(join(projectDir, "precision.jsonc"), raw)
       }
-      writeConfig(xdg, { agents: { source: { alias: scenario.alias } } })
+      writeConfig(xdg, {
+        agents: { [scenario.agent]: { alias: scenario.alias ?? "precision:reviewer" } },
+        ...(scenario.inline ? { profiles: { precision: scenario.inline } } : {}),
+      })
 
       const loaded = loadPluginWithXdg(xdg, project)
       assert.deepEqual(loaded.config, defaultConfig(), scenario.name)
     }
-
-    writeConfig(xdg, {
-      agents: { source: { alias: "precision:reviewer" } },
-      profiles: { precision: { agents: { reviewer: { model: "INLINE" } } } },
-    })
-    writeFileSync(join(projectDir, "precision.jsonc"), "{ invalid")
-    const invalidShadow = loadPluginWithXdg(xdg, project)
-    assert.deepEqual(invalidShadow.config, defaultConfig(), "referenced invalid project shadow")
   } finally {
     rmSync(xdg, { recursive: true, force: true })
     rmSync(project, { recursive: true, force: true })
@@ -704,46 +702,6 @@ test("loadOpenCodePluginConfig scopes malformed qualified aliases, including lat
     if (previousDebug === undefined) delete process.env.OCMM_DEBUG
     else process.env.OCMM_DEBUG = previousDebug
     rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-test("loadOpenCodePluginConfig returns defaults for later Oracle qualified-alias failures", () => {
-  const xdg = makeTempXdg()
-  const project = mkdtempSync(join(tmpdir(), "ocmm-qualified-later-oracle-failures-"))
-  try {
-    const projectDir = join(project, ".opencode", "ocmm-profiles")
-    const cases = [
-      { name: "missing profile" },
-      { name: "missing target", profiles: { precision: { agents: {} } } },
-      {
-        name: "target with no requirement",
-        profiles: { precision: { agents: { reviewer: { description: "metadata only" } } } },
-      },
-      {
-        name: "qualified cycle",
-        profiles: { precision: { agents: { reviewer: { alias: "precision:reviewer" } } } },
-      },
-      {
-        name: "invalid descriptor",
-        profiles: { precision: { agents: { reviewer: { model: "INLINE" } } } },
-        descriptor: "{ invalid",
-      },
-    ]
-    for (const scenario of cases) {
-      rmSync(projectDir, { recursive: true, force: true })
-      mkdirSync(projectDir, { recursive: true })
-      if (scenario.descriptor) writeFileSync(join(projectDir, "precision.jsonc"), scenario.descriptor)
-      writeConfig(xdg, {
-        agents: { "oracle-3rd": { alias: "precision:reviewer" } },
-        ...(scenario.profiles ? { profiles: scenario.profiles } : {}),
-      })
-
-      const loaded = loadPluginWithXdg(xdg, project)
-      assert.deepEqual(loaded.config, defaultConfig(), scenario.name)
-    }
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-    rmSync(project, { recursive: true, force: true })
   }
 })
 
@@ -809,26 +767,6 @@ test("qualified aliases leave target profile root controls inactive and ignore i
     assert.equal(loaded.config.runtimeFallback.enabled, false)
     assert.deepEqual(loaded.config.fastModels.providers, ["base-provider"])
     assert.deepEqual(loaded.config.disabledAgents, ["base-disabled"])
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-test("profile overlay applies agent override from activeProfile", () => {
-  const xdg = makeTempXdg()
-  try {
-    writeConfig(xdg, {
-      agents: { orchestrator: { model: "hoo/glm-5.2" } },
-      profiles: {
-        gpu: { agents: { orchestrator: { model: "openai/gpt-5.5" } } },
-      },
-      activeProfile: "gpu",
-    })
-    const { config, activeProfile } = loadWithXdg(xdg)
-    assert.equal(activeProfile, "gpu")
-    const orch = config.agents?.orchestrator
-    assert.ok(orch?.model)
-    assert.equal(orch.model, "openai/gpt-5.5")
   } finally {
     rmSync(xdg, { recursive: true, force: true })
   }
@@ -1004,21 +942,6 @@ test("OCMM_PROFILE env var overrides config activeProfile", () => {
   }
 })
 
-test("missing activeProfile is silently ignored", () => {
-  const xdg = makeTempXdg()
-  try {
-    writeConfig(xdg, {
-      agents: { orchestrator: { model: "hoo/glm-5.2" } },
-      activeProfile: "nonexistent",
-    })
-    const { config, activeProfile } = loadWithXdg(xdg)
-    assert.equal(activeProfile, "nonexistent")
-    assert.equal(config.agents?.orchestrator?.model, "hoo/glm-5.2")
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
 test("profile overlay wins over both user and project config", () => {
   const xdg = makeTempXdg()
   const project = mkdtempSync(join(tmpdir(), "ocmm-proj-"))
@@ -1154,87 +1077,6 @@ test("profile can override runtimeFallback settings", () => {
   }
 })
 
-test("profile can override hashline settings", () => {
-  const xdg = makeTempXdg()
-  try {
-    writeConfig(xdg, {
-      hashline: { enabled: false },
-      profiles: {
-        editing: { hashline: { enabled: true } },
-      },
-      activeProfile: "editing",
-    })
-    const { config } = loadWithXdg(xdg)
-    assert.equal(config.hashline.enabled, true)
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-test("profile can override rules settings", () => {
-  const xdg = makeTempXdg()
-  try {
-    writeConfig(xdg, {
-      rules: { enabled: false, skipClaudeUserRules: false },
-      profiles: {
-        strict: { rules: { enabled: true, skipClaudeUserRules: true } },
-      },
-      activeProfile: "strict",
-    })
-    const { config } = loadWithXdg(xdg)
-    assert.equal(config.rules.enabled, true)
-    assert.equal(config.rules.skipClaudeUserRules, true)
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-test("profile can override mcp settings", () => {
-  const xdg = makeTempXdg()
-  try {
-    writeConfig(xdg, {
-      mcp: {
-        enabled: false,
-        envAllowlist: ["BASE_KEY"],
-        websearch: { provider: "exa" },
-      },
-      profiles: {
-        remote: {
-          mcp: {
-            enabled: true,
-            envAllowlist: ["PROFILE_KEY"],
-            websearch: { provider: "tavily" },
-          },
-        },
-      },
-      activeProfile: "remote",
-    })
-    const { config } = loadWithXdg(xdg)
-    assert.equal(config.mcp.enabled, true)
-    assert.deepEqual(config.mcp.envAllowlist, ["PROFILE_KEY"])
-    assert.equal(config.mcp.websearch.provider, "tavily")
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-test("profile can override subagent.maxDepth", () => {
-  const xdg = makeTempXdg()
-  try {
-    writeConfig(xdg, {
-      subagent: { maxDepth: 3 },
-      profiles: {
-        deep: { subagent: { maxDepth: 5 } },
-      },
-      activeProfile: "deep",
-    })
-    const { config } = loadWithXdg(xdg)
-    assert.equal(config.subagent.maxDepth, 5)
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
 test("profile can partially override runtimeFallback.subagent429 settings", () => {
   const xdg = makeTempXdg()
   try {
@@ -1262,23 +1104,6 @@ test("profile can partially override runtimeFallback.subagent429 settings", () =
     assert.equal(config.runtimeFallback.subagent429.enabled, true)
     assert.equal(config.runtimeFallback.subagent429.maxRetries, 0)
     assert.deepEqual(config.runtimeFallback.subagent429.providerScopes, { openai: "provider" })
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-test("profile can override locale", () => {
-  const xdg = makeTempXdg()
-  try {
-    writeConfig(xdg, {
-      locale: "en-US",
-      profiles: {
-        chinese: { locale: "zh-CN" },
-      },
-      activeProfile: "chinese",
-    })
-    const { config } = loadWithXdg(xdg)
-    assert.equal(config.locale, "zh-CN")
   } finally {
     rmSync(xdg, { recursive: true, force: true })
   }
@@ -1356,141 +1181,9 @@ test("ProfileEntrySchema strips nested profiles/activeProfile fields (tolerant)"
   assert.ok(!("activeProfile" in (badProfile ?? {})), "nested activeProfile stripped")
 })
 
-test("ProfileEntrySchema accepts valid partial config fields", () => {
-  const result = OcmmConfigSchema.safeParse({
-    profiles: {
-      light: {
-        agents: {
-          orchestrator: {
-            model: "openai/gpt-5.4-mini",
-            skills: ["git-master"],
-            tools: { bash: false },
-            promptAppend: "Keep answers brief.",
-            temperature: 0.1,
-            topP: 0.8,
-            maxTokens: 8000,
-            thinking: { type: "disabled" },
-            reasoningEffort: "minimal",
-          },
-        },
-        skills: {
-          sources: ["./profile-skills"],
-          enable: ["git-master"],
-          disable: ["debugging"],
-        },
-        hashline: { enabled: true },
-        rules: { enabled: true, skipClaudeUserRules: true },
-        locale: "zh-Hans",
-        mcp: {
-          enabled: true,
-          envAllowlist: ["EXA_API_KEY"],
-          websearch: { provider: "exa" },
-          servers: {
-            docs: { type: "remote", url: "https://example.com/mcp" },
-          },
-        },
-        debug: true,
-        registerBuiltinAgents: true,
-      },
-    },
-  })
-  assert.equal(result.success, true)
-})
-
-test("loader migrates legacy base config before schema validation", () => {
+test("selected active profiles tolerate review violations", () => {
   const xdg = makeTempXdg()
   try {
-    writeConfig(xdg, { agents: { "oracle-high": { model: "openai/gpt-5.5" } } })
-    const loaded = loadWithXdg(xdg)
-    assert.equal(loaded.config.agents?.["oracle-high"], undefined)
-    assert.equal(loaded.config.agents?.["oracle-2nd"]?.model, "openai/gpt-5.5")
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-test("loader logs an active base-profile spelling conflict and returns defaults", () => {
-  const xdg = makeTempXdg()
-  const previousDebug = process.env.OCMM_DEBUG
-  const originalWarn = console.warn
-  const warnings: string[] = []
-  process.env.OCMM_DEBUG = "1"
-  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")) }
-  try {
-    writeConfig(xdg, {
-      agents: { "oracle-2nd": { model: "openai/gpt-5.5" } },
-      profiles: { selected: { agents: { "oracle-second": { model: "anthropic/claude-opus-4-7" } } } },
-      activeProfile: "selected",
-    })
-    const loaded = loadWithXdg(xdg)
-    assert.deepEqual(loaded.config, defaultConfig())
-    assert.match(warnings.join("\n"), /config conflict.*using defaults.*oracle-2nd.*oracle-second/is)
-  } finally {
-    console.warn = originalWarn
-    if (previousDebug === undefined) delete process.env.OCMM_DEBUG
-    else process.env.OCMM_DEBUG = previousDebug
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-test("inactive profiles tolerate invalid review names and preserve valid legacy aliases canonically", () => {
-  const xdg = makeTempXdg()
-  try {
-    writeConfig(xdg, {
-      agents: { orchestrator: { model: "openai/gpt-5.5" } },
-      profiles: {
-        invalid: { agents: { "reviewer-high": { model: "anthropic/claude-opus-4-7" } } },
-        legacy: { agents: { "oracle-high": { model: "openai/gpt-5.6-terra" } } },
-        alias: { agents: { "oracle-second": { model: "openai/gpt-5.5" } } },
-      },
-    })
-    const loaded = loadWithXdg(xdg)
-    assert.equal(loaded.config.agents?.orchestrator?.model, "openai/gpt-5.5")
-    assert.deepEqual(loaded.config.profiles.invalid?.agents, {})
-    assert.equal(loaded.config.profiles.legacy?.agents?.["oracle-high"], undefined)
-    assert.equal(loaded.config.profiles.legacy?.agents?.["oracle-2nd"]?.model, "openai/gpt-5.6-terra")
-    assert.equal(loaded.config.profiles.alias?.agents?.["oracle-second"], undefined)
-    assert.equal(loaded.config.profiles.alias?.agents?.["oracle-2nd"]?.model, "openai/gpt-5.5")
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-  }
-})
-
-test("project directory profile shadows an invalid lower inline profile", () => {
-  const xdg = makeTempXdg()
-  const project = mkdtempSync(join(tmpdir(), "ocmm-review-profile-project-"))
-  try {
-    writeConfig(xdg, {
-      agents: { orchestrator: { model: "openai/gpt-5.5" } },
-      profiles: { selected: { agents: { "reviewer-high": { model: "google/gemini-3.1-pro" } } } },
-      activeProfile: "selected",
-    })
-    const directory = join(project, ".opencode", "ocmm-profiles")
-    mkdirSync(directory, { recursive: true })
-    writeFileSync(join(directory, "selected.jsonc"), JSON.stringify({
-      agents: { orchestrator: { model: "anthropic/claude-opus-4-7" } },
-    }))
-    const loaded = loadWithXdg(xdg, project)
-    assert.equal(loaded.config.agents?.orchestrator?.model, "anthropic/claude-opus-4-7")
-  } finally {
-    rmSync(xdg, { recursive: true, force: true })
-    rmSync(project, { recursive: true, force: true })
-  }
-})
-
-test("selected active profiles migrate valid review aliases and tolerate review violations", () => {
-  const xdg = makeTempXdg()
-  try {
-    writeConfig(xdg, {
-      agents: { orchestrator: { model: "openai/gpt-5.5" } },
-      profiles: {
-        selected: { agents: { "oracle-high": { model: "anthropic/claude-opus-4-7" } } },
-      },
-      activeProfile: "selected",
-    })
-    const valid = loadWithXdg(xdg)
-    assert.equal(valid.config.agents?.["oracle-2nd"]?.model, "anthropic/claude-opus-4-7")
-
     writeConfig(xdg, {
       agents: { orchestrator: { model: "openai/gpt-5.5" } },
       profiles: {

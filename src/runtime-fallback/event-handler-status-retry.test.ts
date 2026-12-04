@@ -15,8 +15,8 @@ import {
   makeCreatedEvent,
   makeMockClient,
   makeStatusEvent,
+  publishRouteSnapshot,
 } from "./event-handler-test-fixtures.ts"
-import type { EffectiveModelRoute, ModelRequirement } from "../shared/types.ts"
 
 function statusRetry(
   sessionID: string,
@@ -42,21 +42,6 @@ function statusRetry(
     ...(options.attempt === undefined ? {} : { attempt: options.attempt }),
     ...(options.message === undefined ? {} : { message: options.message }),
   }, { agent: options.agent ?? "orchestrator" })
-}
-
-function publishRoute(
-  registry: ReturnType<typeof createEffectiveRouteRegistry>,
-  fallbackChain: ModelRequirement["fallbackChain"],
-): void {
-  const generation = registry.beginBuild()
-  const route: EffectiveModelRoute = {
-    model: "provider/primary",
-    requirement: { fallbackChain },
-    requirementSource: "user-config",
-    primarySource: "user-requirement",
-    fastPath: { kind: "off" },
-  }
-  assert.equal(registry.publish(generation, new Map([["worker", route]])), true)
 }
 
 test("retry status parser is strict, normalized, and uses documented field precedence", () => {
@@ -216,7 +201,7 @@ test("created and deleted-recreated lifecycle transitions clear retry keys and p
 test("route snapshot replacement clears an otherwise duplicate retry key and pending owner", async () => {
   const { client, calls } = makeMockClient()
   const registry = createEffectiveRouteRegistry()
-  publishRoute(registry, [
+  publishRouteSnapshot(registry, "worker", "provider/primary", [
     { providers: ["provider"], model: "primary" },
     { providers: ["provider"], model: "snapshot-next" },
   ])
@@ -233,7 +218,7 @@ test("route snapshot replacement clears an otherwise duplicate retry key and pen
   })
 
   await handler(retry)
-  publishRoute(registry, [
+  publishRouteSnapshot(registry, "worker", "provider/primary", [
     { providers: ["provider"], model: "primary" },
     { providers: ["provider"], model: "replacement-next" },
   ])

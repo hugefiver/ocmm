@@ -77,21 +77,16 @@ test("preserves block comments around the patched line", () => {
   assert.ok(out.includes(`"activeProfile": "co"`))
 })
 
-test("sets a boolean field", () => {
-  const src = `{
-  "debug": false
-}`
-  const out = patchTopLevelScalar(src, "debug", true)
-  assert.ok(out.includes(`"debug": true`))
-})
-
-test("sets a number field", () => {
-  const src = `{
-  "count": 1
-}`
-  const out = patchTopLevelScalar(src, "count", 42)
-  assert.ok(out.includes(`"count": 42`))
-})
+for (const { name, key, before, after } of [
+  { name: "boolean", key: "debug", before: false, after: true },
+  { name: "number", key: "count", before: 1, after: 42 },
+]) {
+  test(`sets a ${name} field`, () => {
+    const src = `{\n  "${key}": ${before}\n}`
+    const out = patchTopLevelScalar(src, key, after)
+    assert.ok(out.includes(`"${key}": ${after}`))
+  })
+}
 
 test("throws PatchError on unparseable input", () => {
   const src = `{ this is not valid`

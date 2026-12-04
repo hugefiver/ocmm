@@ -71,32 +71,26 @@ test("returns true for OpenCode tool-invocation todowrite args", async () => {
   assert.equal(result, true)
 })
 
-test("returns false for OpenCode tool-invocation todowrite when all completed", async () => {
-  const { client } = makeClient({
-    data: [
-      {
-        role: "assistant",
-        parts: [
-          {
-            type: "tool-invocation",
-            toolInvocation: {
-              state: "result",
-              toolName: "todowrite",
-              args: {
-                todos: [
-                  { content: "done-a", status: "completed" },
-                  { content: "done-b", status: "completed" },
-                ],
-              },
-              result: "ok",
-            },
-          },
-        ],
+test("returns false when every todowrite todo is completed, in either part shape", async () => {
+  for (const part of [
+    {
+      type: "tool",
+      tool: "todowrite",
+      state: { todos: [{ content: "done", status: "completed" }] },
+    },
+    {
+      type: "tool-invocation",
+      toolInvocation: {
+        state: "result",
+        toolName: "todowrite",
+        args: { todos: [{ content: "done-a", status: "completed" }, { content: "done-b", status: "completed" }] },
+        result: "ok",
       },
-    ],
-  })
-  const result = await hasUnfinishedTodos(client, "ses_1")
-  assert.equal(result, false)
+    },
+  ]) {
+    const { client } = makeClient({ data: [{ role: "assistant", parts: [part] }] })
+    assert.equal(await hasUnfinishedTodos(client, "ses_1"), false, part.type)
+  }
 })
 
 test("returns false for OpenCode tool-invocation with non-todowrite tool", async () => {
@@ -113,25 +107,6 @@ test("returns false for OpenCode tool-invocation with non-todowrite tool", async
               args: { path: "some/file.ts" },
               result: "file contents",
             },
-          },
-        ],
-      },
-    ],
-  })
-  const result = await hasUnfinishedTodos(client, "ses_1")
-  assert.equal(result, false)
-})
-
-test("returns false when all todos are completed", async () => {
-  const { client } = makeClient({
-    data: [
-      {
-        role: "assistant",
-        parts: [
-          {
-            type: "tool",
-            tool: "todowrite",
-            state: { todos: [{ content: "done", status: "completed" }] },
           },
         ],
       },
@@ -160,8 +135,16 @@ test("returns true when todos have in_progress status", async () => {
   assert.equal(result, true)
 })
 
-test("returns false on parse error (defensive)", async () => {
-  const { client } = makeClient({ broken: true })
+test("returns false when fetching messages throws", async () => {
+  const client = {
+    session: {
+      abort: async () => {},
+      messages: async () => {
+        throw new Error("messages unavailable")
+      },
+      prompt: async () => {},
+    },
+  } as unknown as OcmmClient
   const result = await hasUnfinishedTodos(client, "ses_1")
   assert.equal(result, false)
 })

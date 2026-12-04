@@ -24,7 +24,7 @@ import {
   successfulWorkflowRoutes,
   tagRefUrl,
   type RemoteReleaseFixture,
-} from "./release-completion-test-support.test.ts"
+} from "../scripts/release-completion/test-support.ts"
 
 test("checkReleaseCompletion verifies exact main Release bytes and checksums", async () => {
   const root = makeReleaseRoot()

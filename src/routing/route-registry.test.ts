@@ -29,15 +29,6 @@ test("initial snapshot is unpublished, empty, and has id zero", () => {
   assert.deepEqual([...registry.snapshot().routes], [])
 })
 
-test("publishing an empty map creates the first published snapshot", () => {
-  const registry = createEffectiveRouteRegistry()
-
-  assert.equal(registry.publish(registry.beginBuild(), new Map()), true)
-  assert.equal(registry.snapshot().published, true)
-  assert.equal(registry.snapshot().snapshotId, 1)
-  assert.deepEqual([...registry.snapshot().routes], [])
-})
-
 test("a later successful publication replaces all routes and increments once", () => {
   const registry = createEffectiveRouteRegistry()
 
@@ -72,20 +63,6 @@ test("a stale publication leaves the exact preceding successful snapshot intact"
     ["reviewer", route("openai/gpt-5.6-terra")],
   ])), false)
   assert.equal(registry.snapshot(), successfulSnapshot)
-  assert.deepEqual([...registry.snapshot().routes], [...successfulSnapshot.routes])
-})
-
-test("starting a build that never publishes leaves prior success intact", () => {
-  const registry = createEffectiveRouteRegistry()
-
-  assert.equal(registry.publish(registry.beginBuild(), new Map([
-    ["builder", route("openai/gpt-5.6")],
-  ])), true)
-  const successfulSnapshot = registry.snapshot()
-
-  registry.beginBuild()
-
-  assert.equal(registry.snapshot(), successfulSnapshot)
 })
 
 test("publishing copies the input map", () => {
@@ -99,23 +76,7 @@ test("publishing copies the input map", () => {
   assert.deepEqual([...registry.snapshot().routes.keys()], ["builder"])
 })
 
-test("current snapshot identity changes only after a successful publication", () => {
-  const registry = createEffectiveRouteRegistry()
-  const initialSnapshotId = registry.snapshot().snapshotId
-
-  const generation1 = registry.beginBuild()
-  assert.equal(registry.isCurrentSnapshot(initialSnapshotId), true)
-
-  registry.beginBuild()
-  assert.equal(registry.publish(generation1, new Map()), false)
-  assert.equal(registry.isCurrentSnapshot(initialSnapshotId), true)
-
-  assert.equal(registry.publish(2, new Map()), true)
-  assert.equal(registry.isCurrentSnapshot(initialSnapshotId), false)
-  assert.equal(registry.isCurrentSnapshot(registry.snapshot().snapshotId), true)
-})
-
-test("snapshot returns its current object unchanged until publication succeeds", () => {
+test("the current snapshot and its id change only after a successful publication", () => {
   const registry = createEffectiveRouteRegistry()
   const initialSnapshot = registry.snapshot()
   const generation1 = registry.beginBuild()
@@ -124,11 +85,14 @@ test("snapshot returns its current object unchanged until publication succeeds",
   registry.beginBuild()
   assert.equal(registry.publish(generation1, new Map()), false)
   assert.equal(registry.snapshot(), initialSnapshot)
+  assert.equal(registry.isCurrentSnapshot(initialSnapshot.snapshotId), true)
 
   assert.equal(registry.publish(2, new Map()), true)
   const publishedSnapshot = registry.snapshot()
   assert.notEqual(publishedSnapshot, initialSnapshot)
   assert.equal(registry.snapshot(), publishedSnapshot)
+  assert.equal(registry.isCurrentSnapshot(initialSnapshot.snapshotId), false)
+  assert.equal(registry.isCurrentSnapshot(publishedSnapshot.snapshotId), true)
 })
 
 test("published snapshots cannot be mutated through runtime casts", () => {

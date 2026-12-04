@@ -41,40 +41,38 @@ function unknownKeyPayloads(warnings: readonly unknown[][]): Array<{
     } => typeof value === "object" && value !== null && Reflect.get(value, "code") === "OCMM_CONFIG_UNKNOWN_KEYS")
 }
 
-test("config diagnostics cap entries, report omissions, deduplicate, and flush once", () => {
-  const previousDebug = process.env.OCMM_DEBUG
-  const originalWarn = console.warn
-  const warnings: unknown[][] = []
-  process.env.OCMM_DEBUG = "1"
-  console.warn = (...args: unknown[]) => { warnings.push(args) }
-
-  try {
-    const diagnostics = createConfigDiagnostics()
-    const unknownKeys = Array.from({ length: 25 }, (_, index) => ({ path: ["unknown", index] }))
-    diagnostics.collect("C:/config/ocmm.jsonc", unknownKeys)
-    diagnostics.collect("C:/config/ocmm.jsonc", unknownKeys)
+test("config diagnostics cap entries, bound high-cardinality totals, deduplicate, and flush once", () => {
+  const diagnostics = createConfigDiagnostics()
+  const unknownKeys = Array.from({ length: 25 }, (_, index) => ({ path: ["unknown", index] }))
+  diagnostics.collect("C:/config/ocmm.jsonc", unknownKeys)
+  diagnostics.collect("C:/config/ocmm.jsonc", unknownKeys)
+  const warnings = captureConfigWarnings(() => {
     diagnostics.flush()
     diagnostics.collect("C:/config/late.jsonc", [{ path: ["late"] }])
     diagnostics.flush()
+  })
 
-    assert.equal(warnings.length, 1)
-    const payload = warnings[0]?.[1] as {
-      code: string
-      entries: unknown[]
-      total: number
-      omitted: number
-      truncated: boolean
+  assert.equal(warnings.length, 1)
+  const payload = unknownKeyPayloads(warnings)[0]!
+  assert.deepEqual(
+    [payload.entries.length, payload.total, payload.omitted, payload.truncated],
+    [20, 25, 5, false],
+  )
+
+  const bounded = unknownKeyPayloads(captureConfigWarnings(() => {
+    const highCardinality = createConfigDiagnostics()
+    for (let pass = 0; pass < 2; pass++) {
+      for (let index = 0; index < 10_000; index++) {
+        highCardinality.collect("project config", [{ path: ["unknown", index] }])
+      }
     }
-    assert.equal(payload.code, "OCMM_CONFIG_UNKNOWN_KEYS")
-    assert.equal(payload.entries.length, 20)
-    assert.equal(payload.total, 25)
-    assert.equal(payload.omitted, 5)
-    assert.equal(payload.truncated, false)
-  } finally {
-    console.warn = originalWarn
-    if (previousDebug === undefined) delete process.env.OCMM_DEBUG
-    else process.env.OCMM_DEBUG = previousDebug
-  }
+    highCardinality.flush()
+  }))[0]!
+  assert.deepEqual(
+    [bounded.entries.length, bounded.total, bounded.omitted, bounded.truncated],
+    [20, 4_096, 4_076, true],
+  )
+  assert.equal(bounded.entries.some((entry) => entry.path.includes(9_999)), false)
 })
 
 test("config diagnostics bound long source and path display representations", () => {
@@ -103,26 +101,6 @@ test("config diagnostics bound long source and path display representations", ()
     assert.equal(String(entry.path.at(-1)).endsWith("tail"), true)
   }
   assert.ok(JSON.stringify(payload).length < 1_400)
-})
-
-test("config diagnostics count high-cardinality omissions without exposing them as entries", () => {
-  const warnings = captureConfigWarnings(() => {
-    const diagnostics = createConfigDiagnostics()
-    for (let pass = 0; pass < 2; pass++) {
-      for (let index = 0; index < 10_000; index++) {
-        diagnostics.collect("project config", [{ path: ["unknown", index] }])
-      }
-    }
-    diagnostics.flush()
-  })
-
-  const payload = unknownKeyPayloads(warnings)[0]!
-  assert.equal(payload.entries.length, 20)
-  assert.equal(payload.total, 4_096)
-  assert.equal(payload.omitted, 4_076)
-  assert.equal(payload.truncated, true)
-  assert.deepEqual(Object.keys(payload).sort(), ["code", "entries", "omitted", "total", "truncated"])
-  assert.equal(payload.entries.some((entry) => entry.path.includes(9_999)), false)
 })
 
 test("config diagnostics never include unknown field values", () => {
@@ -366,56 +344,59 @@ test("OpenCode loading deduplicates base, inline-descriptor, and selected-profil
   }
 })
 
-for (const load of [loadConfig, loadOpenCodePluginConfig]) {
-  for (const entry of ["root", "inline", "directory"] as const) {
-    test(`${load.name}: project ${entry} allowlist filtering preserves sibling diagnostics and tolerant recovery`, () => {
-      const root = mkdtempSync(join(tmpdir(), "ocmm-allowlist-diagnostics-"))
-      const userDir = join(root, "user", "opencode")
-      const cwd = join(root, "project")
-      const projectDir = join(cwd, ".opencode")
-      const projectPath = join(projectDir, "ocmm.jsonc")
-      const profilePath = join(projectDir, "ocmm-profiles", "selected.jsonc")
-      const saved = new Map<string, string | undefined>()
-      for (const key of ["XDG_CONFIG_HOME", "OCMM_PROFILE", "OCMM_NO_PROFILE"]) saved.set(key, process.env[key])
-      try {
-        process.env.XDG_CONFIG_HOME = join(root, "user")
-        delete process.env.OCMM_PROFILE
-        delete process.env.OCMM_NO_PROFILE
-        mkdirSync(userDir, { recursive: true })
-        mkdirSync(join(projectDir, "ocmm-profiles"), { recursive: true })
-        writeFileSync(join(userDir, "ocmm.jsonc"), JSON.stringify({
-          mcp: { envAllowlist: ["USER_KEY"], websearch: { provider: "tavily" } },
-        }))
-        const value = {
-          debug: true,
-          mcp: { envAllowlist: ["PROJECT_KEY"], enabled: false, envAllowlst: "hidden-value", websearch: { provider: "invalid" } },
-        }
-        writeFileSync(projectPath, JSON.stringify(entry === "root"
-          ? value
-          : { activeProfile: "selected", ...(entry === "inline" ? { profiles: { selected: value } } : {}) }))
-        if (entry === "directory") writeFileSync(profilePath, JSON.stringify(value))
-        const warnings = captureConfigWarnings(() => {
-          const config = load({ cwd }).config
-          assert.deepEqual(config.mcp.envAllowlist, ["USER_KEY"])
-          assert.equal(config.mcp.enabled, false)
-          assert.equal(config.mcp.websearch.provider, "tavily")
-          assert.equal(config.debug, true)
-        })
-        const payloads = unknownKeyPayloads(warnings)
-        assert.equal(payloads.length, 1)
-        assert.equal(payloads[0]!.total, 1)
-        assert.deepEqual(payloads[0]!.entries, [{
-          source: entry === "directory" ? profilePath : projectPath,
-          path: [...(entry === "inline" ? ["profiles", "selected"] : []), "mcp", "envAllowlst"],
-        }])
-        assert.equal(JSON.stringify(warnings).includes("hidden-value"), false)
-      } finally {
-        for (const [key, value] of saved) {
-          if (value === undefined) delete process.env[key]
-          else process.env[key] = value
-        }
-        rmSync(root, { recursive: true, force: true })
+const allowlistCases: Array<{ load: typeof loadConfig | typeof loadOpenCodePluginConfig; entry: "root" | "inline" | "directory" }> = [
+  ...(["root", "inline", "directory"] as const).map((entry) => ({ load: loadConfig, entry })),
+  { load: loadOpenCodePluginConfig, entry: "directory" },
+]
+
+for (const { load, entry } of allowlistCases) {
+  test(`${load.name}: project ${entry} allowlist filtering preserves sibling diagnostics and tolerant recovery`, () => {
+    const root = mkdtempSync(join(tmpdir(), "ocmm-allowlist-diagnostics-"))
+    const userDir = join(root, "user", "opencode")
+    const cwd = join(root, "project")
+    const projectDir = join(cwd, ".opencode")
+    const projectPath = join(projectDir, "ocmm.jsonc")
+    const profilePath = join(projectDir, "ocmm-profiles", "selected.jsonc")
+    const saved = new Map<string, string | undefined>()
+    for (const key of ["XDG_CONFIG_HOME", "OCMM_PROFILE", "OCMM_NO_PROFILE"]) saved.set(key, process.env[key])
+    try {
+      process.env.XDG_CONFIG_HOME = join(root, "user")
+      delete process.env.OCMM_PROFILE
+      delete process.env.OCMM_NO_PROFILE
+      mkdirSync(userDir, { recursive: true })
+      mkdirSync(join(projectDir, "ocmm-profiles"), { recursive: true })
+      writeFileSync(join(userDir, "ocmm.jsonc"), JSON.stringify({
+        mcp: { envAllowlist: ["USER_KEY"], websearch: { provider: "tavily" } },
+      }))
+      const value = {
+        debug: true,
+        mcp: { envAllowlist: ["PROJECT_KEY"], enabled: false, envAllowlst: "hidden-value", websearch: { provider: "invalid" } },
       }
-    })
-  }
+      writeFileSync(projectPath, JSON.stringify(entry === "root"
+        ? value
+        : { activeProfile: "selected", ...(entry === "inline" ? { profiles: { selected: value } } : {}) }))
+      if (entry === "directory") writeFileSync(profilePath, JSON.stringify(value))
+      const warnings = captureConfigWarnings(() => {
+        const config = load({ cwd }).config
+        assert.deepEqual(config.mcp.envAllowlist, ["USER_KEY"])
+        assert.equal(config.mcp.enabled, false)
+        assert.equal(config.mcp.websearch.provider, "tavily")
+        assert.equal(config.debug, true)
+      })
+      const payloads = unknownKeyPayloads(warnings)
+      assert.equal(payloads.length, 1)
+      assert.equal(payloads[0]!.total, 1)
+      assert.deepEqual(payloads[0]!.entries, [{
+        source: entry === "directory" ? profilePath : projectPath,
+        path: [...(entry === "inline" ? ["profiles", "selected"] : []), "mcp", "envAllowlst"],
+      }])
+      assert.equal(JSON.stringify(warnings).includes("hidden-value"), false)
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
 }

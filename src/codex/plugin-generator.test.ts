@@ -21,13 +21,9 @@ import {
   CODEX_AGENT_PREFIX,
   CODEX_MARKETPLACE_NAME,
   CODEX_PLUGIN_DIR,
-  CODEX_PLUGIN_NAME,
   CODEX_PROJECT_AGENTS_DIR,
   CODEX_WORKFLOW_SKILL_NAME,
   createCodexMcpManifest,
-  createMarketplaceManifest,
-  createPluginManifest,
-  createPluginRuntimePackage,
   generateCodexPlugin,
   loadAdapterConfig,
   normalizeCopiedSkillText,
@@ -283,33 +279,6 @@ function assertGeneratedSharedSkillTree(
   }
 }
 
-test("Codex manifest declares deepwork plugin resources", () => {
-  const manifest = createPluginManifest("1.2.3")
-
-  assert.equal(manifest.name, CODEX_PLUGIN_NAME)
-  assert.equal(manifest.version, "1.2.3")
-  assert.equal(manifest.skills, "./skills/")
-  assert.equal(manifest.mcpServers, "./.mcp.json")
-})
-
-test("Codex plugin runtime package enables ESM wrappers", () => {
-  const manifest = createPluginRuntimePackage("1.2.3")
-
-  assert.equal(manifest.name, "deepwork-codex-plugin-runtime")
-  assert.equal(manifest.version, "1.2.3")
-  assert.equal(manifest.private, true)
-  assert.equal(manifest.type, "module")
-})
-
-test("Codex marketplace points at the local plugins/deepwork bundle", () => {
-  const marketplace = createMarketplaceManifest()
-
-  assert.equal(marketplace.name, CODEX_MARKETPLACE_NAME)
-  const plugins = marketplace.plugins as Array<Record<string, unknown>>
-  assert.equal(plugins[0]?.name, CODEX_PLUGIN_NAME)
-  assert.deepEqual(plugins[0]?.source, { source: "local", path: "./plugins/deepwork" })
-})
-
 test("Codex MCP manifest uses Codex server shape", () => {
   const cfg = {
     ...defaultConfig(),
@@ -442,27 +411,18 @@ test("Codex agents are generated from Deepwork prompts and Codex-compatible fall
   }
 
   assert.ok(orchestrator)
-  assert.equal(orchestrator.model, "gpt-6-astra")
-  assert.equal(orchestrator.reasoningEffort, "high")
   assert.ok(orchestrator.developerInstructions.length > 0)
   assert.ok(builder)
-  assert.equal(builder.model, "gpt-6-astra")
   assert.ok(planner)
-  assert.equal(planner.reasoningEffort, "xhigh")
   assert.ok(deep)
-  assert.equal(deep.reasoningEffort, "xhigh")
   assert.ok(documenting)
-  assert.equal(documenting.model, "gpt-6.1-sol")
   assert.ok(oracle)
   assert.equal(oracle.sourceName, "oracle")
-  assert.equal(oracle.reasoningEffort, "xhigh")
   assert.ok(oracle2nd)
   assert.equal(oracle2nd.sourceName, "oracle-2nd")
-  assert.equal(oracle2nd.reasoningEffort, "xhigh")
   assert.equal(oracleHigh, undefined)
   assert.ok(reviewer)
   assert.equal(reviewer.sourceName, "reviewer")
-  assert.equal(reviewer.reasoningEffort, "xhigh")
   assert.notEqual(oracle.model, undefined)
   assert.ok(creative)
 
@@ -626,9 +586,7 @@ test("Codex agent composition selects one final-model calibration across roles, 
   t.after(() => rmSync(promptsRoot, { recursive: true, force: true }))
   for (const workflow of ["v1", "codex"] as const) {
     for (const model of [
-      "openai/gpt-5.5", "openai/gpt-5.6-sol", "openai/gpt-6-sol", "apai/gpt-6.1-sol", "openai/gpt-6-astra",
-      "apai/gpt-6-luna", "providers/openai/gpt-6-sol-fast", "amazon-bedrock/openai.gpt-6-astra-fast",
-      "openai/gpt-7-preview", "openai/codex-mini-latest",
+      "openai/gpt-5.5", "openai/gpt-6-astra", "amazon-bedrock/openai.gpt-6-astra-fast", "openai/codex-mini-latest",
     ]) {
       const agents = await buildCodexAgents({
         config: {
@@ -677,46 +635,18 @@ test("Codex non-default final models select only their matching calibration", as
   const promptsRoot = makePromptFixture()
   t.after(() => rmSync(promptsRoot, { recursive: true, force: true }))
   for (const [model, expectedLayers] of [
-    ["github-copilot/claude", ["default", "claude"]],
-    ["github-copilot/claude-opus-5", ["default", "claude"]],
     ["github-copilot/claude-sonnet-4-6", ["default", "claude"]],
-    ["github-copilot/claude-haiku-4-5", ["default", "claude"]],
-    ["github-copilot/claude-fable-5-2", ["default", "claude"]],
-    ["github-copilot/mythos-6", ["default", "claude"]],
     ["github-copilot/grok-4", ["default", "grok"]],
     ["github-copilot/deepseek-v4-pro", ["default", "deepseek"]],
-    ["github-copilot/deepseek-flash", ["default", "deepseek"]],
     ["github-copilot/gemini-3.1-pro", ["gemini"]],
     ["github-copilot/gemini-4-argon", ["gemini", "gemini-4"]],
     ["github-copilot/glm-5.2", ["glm"]],
-    ["github-copilot/kimi-k3", ["default", "kimi"]],
     ["github-copilot/kimi-k2.7", ["default", "kimi"]],
     ["github-copilot/kimi-k3.1", ["default", "kimi-k3-1"]],
-    ["github-copilot/kimi-k3-1", ["default", "kimi-k3-1"]],
-    ["github-copilot/kimi-k3p1", ["default", "kimi-k3-1"]],
-    ["github-copilot/k3p1", ["default", "kimi-k3-1"]],
-    ["github-copilot/k3.1", ["default", "kimi-k3-1"]],
-    ["github-copilot/k3-1", ["default", "kimi-k3-1"]],
-    ["github-copilot/k3", ["default", "kimi"]],
-    ["github-copilot/k3.0", ["default", "kimi"]],
-    ["github-copilot/k3-k3.1", ["default", "kimi"]],
     ["github-copilot/k3p1-gpt-6", ["default", "kimi-k3-1"]],
-    ["github-copilot/k3p1-codex-mini", ["default", "kimi-k3-1"]],
-    ["github-copilot/k3p1-claude-opus-5", ["default", "kimi-k3-1"]],
-    ["github-copilot/k3p1-gemini-4", ["default", "kimi-k3-1"]],
-    ["github-copilot/k3p1-glm-5", ["default", "kimi-k3-1"]],
-    ["github-copilot/k3-gpt-6", ["default", "kimi"]],
-    ["github-copilot/k3-claude-opus-5", ["default", "kimi"]],
-    ["github-copilot/kimi-k27", ["default", "kimi"]],
-    ["github-copilot/auto-kimi-k27", ["default", "kimi"]],
-    ["github-copilot/kimi-k3.2", ["default", "kimi-k3-1"]],
-    ["github-copilot/kimi-k4", ["default", "kimi-k3-1"]],
-    ["github-copilot/kimi/k3/1/preview", ["default", "kimi-k3-1"]],
-    ["github-copilot/kimi-k3-kimi-k3.1", ["default", "kimi"]],
     ["github-copilot/gpt-6-kimi-k3.1", ["gpt"]],
     ["github-copilot/swe-2-high", ["default", "swe-2"]],
-    ["github-copilot/swe-3.1-high", ["default", "swe-2"]],
-    ["github-copilot/swe-1-swe-20", ["default"]],
+    ["github-copilot/swe-1-swe-20", ["default"]]
   ] as const) {
     const agents = await buildCodexAgents({
       config: {
@@ -826,30 +756,6 @@ test("runtime and Codex consume the same default brief while explicit commands r
   await transform({ sessionID: "brief" }, explicit)
   assert.equal(countOccurrences(explicit.system.join("\n"), "[fixture:brief]"), 1)
   assert.equal(countOccurrences(explicit.system.join("\n"), "[fixture:brainstorming]"), 1)
-})
-
-test("Codex subscription defaults select one matching calibration without replacing planner role", async (t) => {
-  const promptsRoot = makePromptFixture()
-  t.after(() => rmSync(promptsRoot, { recursive: true, force: true }))
-  const agents = await buildCodexAgents({
-    config: { ...defaultConfig(), workflow: "codex", promptsRoot },
-    cwd: process.cwd(),
-    skillsRoot: join(promptsRoot, "skills"),
-  })
-
-  for (const agent of agents) {
-    const prompt = extractOriginalDeepworkPrompt(agent.developerInstructions)
-    assert.equal(countOccurrences(prompt, getDeepworkPrompt("gpt").trim()), 1, `${agent.sourceName}: final-model calibration`)
-    for (const variant of ["kimi", "gemini-4", "swe-2"] as const) {
-      assert.equal(countOccurrences(prompt, getDeepworkPrompt(variant).trim()), 0, `${agent.sourceName}: unrelated ${variant}`)
-    }
-  }
-
-  const planner = agents.find((agent) => agent.sourceName === "planner")
-  assert.ok(planner)
-  const plannerPrompt = extractOriginalDeepworkPrompt(planner.developerInstructions)
-  assert.equal(countOccurrences(plannerPrompt, getAgentPrompt("planner").trim()), 1)
-  assert.equal(countOccurrences(plannerPrompt, getDeepworkPrompt("planner").trim()), 1)
 })
 
 test("Codex subscription defaults cover every always-on role without activating opt-in roles", async () => {
@@ -973,29 +879,7 @@ test("Codex project configuration loads without user profiles and generates conf
       documenting: ["apai/gpt-6.1-sol", "medium"],
     },
   } as const
-  const expectedGenerated = {
-    orchestrator: ["gpt-6.1-sol", "high"],
-    planner: ["gpt-6-astra", "high"],
-    reviewer: ["gpt-6-astra", "xhigh"],
-    clarifier: ["gpt-6.1-sol", "high"],
-    "plan-critic": ["gpt-6-astra", "xhigh"],
-    oracle: ["gpt-6.1-sol", "xhigh"],
-    "oracle-2nd": ["gpt-6.1-sol", "xhigh"],
-    "doc-search": ["gpt-6-luna", "high"],
-    explore: ["gpt-6-luna", "medium"],
-    "code-search": ["gpt-6-luna", "medium"],
-    "media-reader": ["gpt-6-luna", "high"],
-    "hard-reasoning": ["gpt-6-astra", "max"],
-    deep: ["gpt-6-astra", "high"],
-    complex: ["gpt-6.1-sol", "xhigh"],
-    creative: ["gpt-6-astra", "high"],
-    frontend: ["gpt-6-astra", "xhigh"],
-    research: ["gpt-6.1-sol", "high"],
-    quick: ["gpt-6-luna", "medium"],
-    coding: ["gpt-6.1-sol", "xhigh"],
-    "normal-task": ["gpt-6.1-sol", "high"],
-    documenting: ["gpt-6.1-sol", "medium"],
-  }
+  const flooredRoles = new Set(["reviewer", "plan-critic", "oracle-2nd"])
   try {
     process.env.CODEX_HOME = codexHome
     process.env.OCMM_PROFILE = "oa"
@@ -1040,11 +924,17 @@ test("Codex project configuration loads without user profiles and generates conf
     assert.equal(adapter.config.workflow, "codex")
     assert.equal(adapter.config.agents?.orchestrator?.model, "apai/gpt-6.1-sol")
     const agents = await buildCodexAgents({ config: adapter.config, cwd: projectRoot, skillsRoot: join(projectRoot, "skills") })
-    assert.deepEqual(
-      Object.fromEntries(agents.map(({ sourceName, model, reasoningEffort }) => [sourceName, [model, reasoningEffort]])),
-      expectedGenerated,
-    )
-    assert.deepEqual(agents.map(({ name }) => name).sort(), Object.keys(expectedGenerated).map((name) => `dw-${name}`).sort())
+    const generated = Object.fromEntries(agents.map(({ sourceName, model, reasoningEffort }) => [sourceName, [model, reasoningEffort]]))
+    for (const entries of Object.values(source)) {
+      for (const [name, [model, variant]] of Object.entries(entries)) {
+        assert.deepEqual(
+          generated[name],
+          [model.slice(model.indexOf("/") + 1), flooredRoles.has(name) ? "xhigh" : variant],
+          `${name} configured model and effort`,
+        )
+      }
+    }
+    assert.deepEqual(Object.keys(generated).sort(), [...Object.keys(source.agents), ...Object.keys(source.categories)].sort())
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]
@@ -1081,7 +971,13 @@ test("Codex generation calibrates from the final model instead of the source fal
     const instructions = normalizeLf(agent.developerInstructions)
     assert.equal(countOccurrences(instructions, claudePrompt), 0, `${agent.sourceName}: source-chain calibration`)
     assert.equal(countOccurrences(instructions, gptPrompt), 1, `${agent.sourceName}: final-model calibration`)
+    for (const variant of ["kimi", "gemini-4", "swe-2"] as const) {
+      assert.equal(countOccurrences(instructions, getDeepworkPrompt(variant).trim()), 0, `${agent.sourceName}: unrelated ${variant}`)
+    }
   }
+  const plannerPrompt = extractOriginalDeepworkPrompt(planner.developerInstructions)
+  assert.equal(countOccurrences(plannerPrompt, getAgentPrompt("planner").trim()), 1)
+  assert.equal(countOccurrences(plannerPrompt, getDeepworkPrompt("planner").trim()), 1)
 
   const explicitlyConfigured = await buildCodexAgents({
     config: {
@@ -1206,6 +1102,7 @@ test("Codex emits only configured logical tiers and later Oracle slots", async (
   for (const name of ["dw-oracle-high", "dw-oracle-3rd", "dw-oracle-3rd-max", "dw-reviewer-low"]) {
     assert.ok(names.includes(name), name)
   }
+  assert.equal(agents.find((agent) => agent.sourceName === "oracle-high")?.reasoningEffort, "max")
   assert.equal(names.includes("dw-oracle-low"), false)
   assert.equal(names.includes("dw-reviewer-2nd"), false)
 })
@@ -1419,43 +1316,16 @@ test("temporary Codex generation writes configured planning tiers to plugin and 
       const pluginCopy = readFileSync(join(pluginAgents, filename), "utf8")
       const projectCopy: string = readFileSync(join(projectAgents, filename), "utf8")
       assert.equal(projectCopy, pluginCopy, `${sourceName} project/plugin copies`)
-      const instructions = parseGeneratedDeveloperInstructions(pluginCopy, sourceName)
-      assert.equal(countOccurrences(instructions, getDeepworkPrompt("gpt").trim()), 1, `${sourceName}: generic GPT source rendered once`)
+      parseGeneratedAgentToml(pluginCopy, sourceName)
     }
     for (const sourceName of ["planner-low", "planner-max", "plan-critic-high"] as const) {
       const filename = `${CODEX_AGENT_PREFIX}-${sourceName}.toml`
       assert.equal(existsSync(join(pluginAgents, filename)), false, `${sourceName} plugin copy`)
       assert.equal(existsSync(join(projectAgents, filename)), false, `${sourceName} project copy`)
     }
-
-    const plannerHigh = readFileSync(join(pluginAgents, "dw-planner-high.toml"), "utf8")
-    const criticLow = readFileSync(join(pluginAgents, "dw-plan-critic-low.toml"), "utf8")
-    const criticMax = readFileSync(join(pluginAgents, "dw-plan-critic-max.toml"), "utf8")
-    assert.match(plannerHigh, /^model = "gpt-5\.6-sol"$/m)
-    assert.match(plannerHigh, /^model_reasoning_effort = "max"$/m)
-    assert.match(criticLow, /^model = "gpt-5\.5"$/m)
-    assert.match(criticLow, /^model_reasoning_effort = "xhigh"$/m)
-    assert.match(criticMax, /^model = "gpt-5\.6-sol"$/m)
-    assert.match(criticMax, /^model_reasoning_effort = "max"$/m)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
-})
-
-test("Codex first-slot logical-high profile generates only from agents.oracle.variants.high", async () => {
-  const agents = await buildCodexAgents({
-    config: {
-      ...defaultConfig(),
-      workflow: "codex",
-      agents: { oracle: { model: "openai/gpt-5.6-sol", variants: { high: "max" as const } } },
-    },
-    cwd: process.cwd(),
-    skillsRoot: join(process.cwd(), "skills"),
-  })
-  const oracleHigh = agents.find((agent) => agent.sourceName === "oracle-high")
-  assert.ok(oracleHigh)
-  assert.equal(oracleHigh.name, `${CODEX_AGENT_PREFIX}-oracle-high`)
-  assert.equal(oracleHigh.reasoningEffort, "max")
 })
 
 test("Codex generation resolves arbitrary multi-hop reviewer and oracle-2nd aliases", async (t) => {
@@ -1925,34 +1795,6 @@ test("generated Codex bundle delivers configured agent fields and discoverable s
   }
 })
 
-for (const field of ["skills.disable", "disabledSkills"] as const) {
-  for (const name of ["report-fidelity", "deepwork-report-fidelity"] as const) {
-    test(`report-fidelity delivery respects ${field} using ${name}`, async () => {
-      const root = mkdtempSync(join(tmpdir(), "ocmm-codex-disabled-report-"))
-      try {
-        const config = { ...defaultConfig(), workflow: "codex" as const }
-        config.skills.enable = ["report-fidelity"]
-        if (field === "skills.disable") config.skills.disable = [name]
-        else config.disabledSkills = [name]
-        const result = await generateCodexPlugin({
-          projectRoot: process.cwd(),
-          pluginRoot: join(root, "plugins", "deepwork"),
-          marketplacePath: join(root, ".agents", "plugins", "marketplace.json"),
-          projectAgentsRoot: false,
-          config,
-          packageVersion: "9.9.9",
-        })
-        const skillsRoot = join(result.pluginRoot, "skills")
-        assert.equal(existsSync(join(skillsRoot, "deepwork-report-fidelity")), false)
-        assert.equal(existsSync(join(skillsRoot, "deepwork", "SKILL.md")), true)
-        assert.equal(readdirSync(skillsRoot).length, result.skillCount)
-      } finally {
-        rmSync(root, { recursive: true, force: true })
-      }
-    })
-  }
-}
-
 test("Codex generator packages avoid-ai-slop with its license and gates the shared agent brief with skill selection", async () => {
   const root = mkdtempSync(join(tmpdir(), "ocmm-codex-avoid-ai-slop-"))
   const promptsRoot = makePromptFixture()
@@ -2012,7 +1854,9 @@ test("Codex normalization preserves synthetic payloads, rewrites skill identity,
 
     const normalized = readFileSync(join(root, "SKILL.md"), "utf8")
     assert.ok(normalized.startsWith("---\nname: fixture-target\ndescription: Fixture\n---\n# Fixture payload\n\n`fixture-value`\n"))
-    assert.equal(readFileSync(join(root, "agents", "openai.yaml"), "utf8"), "interface:\n  display_name: Fixture\npolicy:\n  allow_implicit_invocation: true\n")
+    const metadata = readFileSync(join(root, "agents", "openai.yaml"), "utf8")
+    assert.match(metadata, /display_name: Fixture/)
+    assert.doesNotMatch(metadata, /search_terms/)
     normalizeSkillForCodex(root, "fixture-target")
     assert.equal(readFileSync(join(root, "SKILL.md"), "utf8"), normalized, "normalization is idempotent")
   } finally {

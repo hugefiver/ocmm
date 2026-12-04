@@ -225,7 +225,7 @@ test("resolveLogicalTierBase resolves configured builtin default aliases as user
   assert.equal(resolved.suppressCatalogUpgrade, true)
 })
 
-test("resolveLogicalTierBase clones builtin defaults with agent-default metadata", () => {
+test("resolveLogicalTierBase clones builtin defaults with agent-default metadata for direct and metadata-only entries", () => {
   const builtin: Agent = {
     name: "planner",
     description: "builtin description",
@@ -243,24 +243,16 @@ test("resolveLogicalTierBase clones builtin defaults with agent-default metadata
   resolved.requirement.fallbackChain[0]!.providers.push("mutated")
   assert.deepEqual(builtin.requirement.requiresProvider, ["openai"])
   assert.deepEqual(builtin.requirement.fallbackChain[0]!.providers, ["openai"])
-})
 
-test("resolveLogicalTierBase uses builtin defaults for metadata-only configured entries", () => {
-  const builtin: Agent = {
-    name: "planner",
-    description: "builtin description",
-    requirement: { fallbackChain: [{ providers: ["openai"], model: "builtin" }] },
-  }
-  const resolved = resolveLogicalTierBase({
+  const configured = resolveLogicalTierBase({
     baseName: "planner",
     agents: { planner: { description: "configured description" } },
     builtin,
   })!
-
-  assert.deepEqual(resolved.registration, { description: "configured description" })
-  assert.equal(resolved.requirement.fallbackChain[0]!.model, "builtin")
-  assert.equal(resolved.resolutionSource, "agent-default")
-  assert.equal(resolved.suppressCatalogUpgrade, false)
+  assert.deepEqual(configured.registration, { description: "configured description" })
+  assert.equal(configured.requirement.fallbackChain[0]!.model, "builtin")
+  assert.equal(configured.resolutionSource, "agent-default")
+  assert.equal(configured.suppressCatalogUpgrade, false)
 })
 
 test("resolveLogicalTierBase rejects configured nonbuiltins without a normal requirement", () => {

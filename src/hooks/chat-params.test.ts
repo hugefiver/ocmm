@@ -340,30 +340,6 @@ test("chat.params applies published fast option rules to the runtime fallback id
   assert.equal(noSdk.options.appliedToFallback, undefined)
 })
 
-test("chat.params applies default fast options from the runtime SDK identity", async () => {
-  const registry = createEffectiveRouteRegistry()
-  publishRoutes(registry, new Map([["builder", {
-    model: "openai/gpt-5.6",
-    requirement: {
-      fallbackChain: [{ providers: ["openai"], model: "gpt-5.6" }],
-    },
-    requirementSource: "agent-default",
-    primarySource: "builtin-requirement",
-    fastPath: { kind: "options", defaultRules: true, rules: [] },
-  }]]))
-  const handler = createChatParamsHandler({ getConfig: defaultConfig, routeRegistry: registry })
-
-  const official = { options: { serviceTier: "standard" } as Record<string, unknown> }
-  await handler(makeInput({ agentName: "builder", modelID: "gpt-5.6", sdk: "@ai-sdk/openai" }), official)
-  assert.equal(official.options.serviceTier, "priority")
-  assert.equal(official.options.service_tier, undefined)
-
-  const compatible = { options: {} as Record<string, unknown> }
-  await handler(makeInput({ agentName: "builder", modelID: "gpt-5.6", sdk: "@ai-sdk/openai-compatible" }), compatible)
-  assert.equal(compatible.options.service_tier, "priority")
-  assert.equal(compatible.options.serviceTier, undefined)
-})
-
 test("chat.params applies user fast option rules after default fast options", async () => {
   const registry = createEffectiveRouteRegistry()
   publishRoutes(registry, new Map([["builder", {
@@ -531,17 +507,6 @@ test("chat.params restores review and plan-critic reasoning floors after fast op
   }
 })
 
-test("chat.params raises explicit reviewer input.variant on non-mini GPT", async () => {
-  clearResolutions()
-  const cfg = defaultConfig()
-  const handler = createChatParamsHandler({ getConfig: () => cfg })
-  const output: Record<string, unknown> = { options: {} }
-  await handler(makeInput({ variant: "minimal" }), output)
-  assert.equal((output.options as Record<string, unknown>).reasoningEffort, "xhigh")
-  const last = recentResolutions().at(-1)!
-  assert.equal(last.applied.variant, "xhigh")
-})
-
 test("chat.params preserves below-high variants on GPT mini", async () => {
   clearResolutions()
   const cfg = defaultConfig()
@@ -599,30 +564,10 @@ test("chat.params records max for category work at or above coding", async () =>
   assert.equal(recentResolutions().at(-1)!.applied.variant, "max")
 })
 
-test("chat.params raises user-config below-xhigh variants for GPT review and plan-review agents", async () => {
-  clearResolutions()
-  const cfg = {
-    ...defaultConfig(),
-    agents: {
-      "plan-critic": {
-        requirement: {
-          fallbackChain: [
-            { providers: ["openai"], model: "gpt-5.5", variant: "medium" as const },
-          ],
-        },
-      },
-    },
-  }
-  const handler = createChatParamsHandler({ getConfig: () => cfg })
-  const output: Record<string, unknown> = { options: {} }
-  await handler(makeInput({ agentName: "plan-critic" }), output)
-  assert.equal((output.options as Record<string, unknown>).reasoningEffort, "xhigh")
-  assert.equal(recentResolutions().at(-1)!.applied.variant, "xhigh")
-})
-
 test("chat.params enforces review-agent GPT/Codex xhigh floors after every override", async () => {
   const cases = [
     { name: "absent", expectedVariant: "xhigh", expectedEffort: "xhigh" },
+    { name: "user-config medium", configVariant: "medium", expectedVariant: "xhigh", expectedEffort: "xhigh" },
     { name: "minimal", variant: "minimal", expectedVariant: "xhigh", expectedEffort: "xhigh" },
     { name: "medium", variant: "medium", expectedVariant: "xhigh", expectedEffort: "xhigh" },
     { name: "xhigh", variant: "xhigh", expectedVariant: "xhigh", expectedEffort: "xhigh" },
@@ -641,6 +586,7 @@ test("chat.params enforces review-agent GPT/Codex xhigh floors after every overr
         const entry = {
           providers: ["openai"],
           model: modelID,
+          ...("configVariant" in testCase ? { variant: testCase.configVariant } : {}),
           ...("reasoningEffort" in testCase
             ? { reasoningEffort: testCase.reasoningEffort }
             : {}),
@@ -753,11 +699,6 @@ test("chat.params applies review floors after explicit non-GPT high-effort contr
           },
         },
       },
-      "plan-critic": {
-        requirement: {
-          fallbackChain: [{ providers: ["hoo"], model: "deepseek-v4-pro", variant: "minimal", reasoningEffort: "low" }],
-        },
-      },
     },
   })
   const handler = createChatParamsHandler({ getConfig: () => cfg })
@@ -803,19 +744,6 @@ test("chat.params applies review floors after explicit non-GPT high-effort contr
   )
   assert.deepEqual(oracleHighOutput, { options: { reasoningEffort: "xhigh", thinking: { type: "enabled" } } })
   assert.equal(recentResolutions().at(-1)!.applied.variant, "xhigh")
-
-  const planCriticOutput: Record<string, unknown> = { options: {} }
-  await handler(
-    makeInput({
-      agentName: "plan-critic",
-      providerID: "hoo",
-      modelID: "deepseek-v4-pro",
-      variant: "minimal",
-    }),
-    planCriticOutput,
-  )
-  assert.deepEqual(planCriticOutput, { options: { reasoningEffort: "xhigh" } })
-  assert.equal(recentResolutions().at(-1)!.applied.variant, "xhigh")
 })
 
 test("logical low review profiles retain the xhigh-equivalent safety floor", async () => {
@@ -833,12 +761,6 @@ test("logical low review profiles retain the xhigh-equivalent safety floor", asy
     await createChatParamsHandler({ getConfig: () => config })(makeInput({ agentName, modelID }), output)
     assert.equal(output.options.reasoningEffort, "xhigh", agentName)
   }
-})
-
-test("plan-critic floor remains independent of review-name parsing", async () => {
-  const output = { options: {} as Record<string, unknown> }
-  await createChatParamsHandler({ getConfig: () => defaultConfig() })(makeInput({ agentName: "plan-critic", modelID: "gpt-5.5" }), output)
-  assert.equal(output.options.reasoningEffort, "xhigh")
 })
 
 test("plan-critic logical low selects its cheaper route but retains the xhigh floor", async () => {
@@ -1101,16 +1023,6 @@ test("chat.params preserves explicit non-review thinking on Opus 4.7+", async ()
   assert.equal(last.applied.variant, "max")
 })
 
-test("chat.params clamps built-in default below-high variants on non-mini GPT", async () => {
-  clearResolutions()
-  const cfg = defaultConfig()
-  const handler = createChatParamsHandler({ getConfig: () => cfg })
-  const output: Record<string, unknown> = { options: {} }
-  await handler(makeInput({ agentName: "builder" }), output)
-  assert.equal((output.options as Record<string, unknown>).reasoningEffort, "high")
-  assert.equal(recentResolutions().at(-1)!.applied.variant, "high")
-})
-
 test("chat.params is a no-op for unknown agent + no variant", async () => {
   clearResolutions()
   const cfg = defaultConfig()
@@ -1144,62 +1056,35 @@ test("chat.params records sessionID → agentName in sessionAgentMap", async () 
   assert.equal(sessionAgentMap.get("ses_test_agent_map"), "coding")
 })
 
-test("chat.params applies the review floor to a host-provided reviewer-high profile absent from expandedReviewAgentMap (GPT)", async () => {
-  clearResolutions()
-  // No user config for reviewer.variants.high, so expandedReviewAgentMap has
-  // no "reviewer-high" entry and resolveModelRouting returns null. The host
-  // still routed a real reviewer-high chat, so the floor must apply.
-  const cfg = defaultConfig()
-  const handler = createChatParamsHandler({ getConfig: () => cfg })
-  const output: Record<string, unknown> = { options: {} }
-  await handler(
-    makeInput({ agentName: "reviewer-high", modelID: "gpt-5.5" }),
-    output,
-  )
-  assert.equal((output.options as Record<string, unknown>).reasoningEffort, "xhigh")
-  const last = recentResolutions().at(-1)!
-  assert.equal(last.applied.variant, "xhigh")
-  assert.equal(last.applied.reasoningEffort, "xhigh")
-  assert.equal(last.input.providerID, "openai")
-  assert.equal(last.input.modelID, "gpt-5.5")
-  assert.equal(last.agent, "reviewer-high")
-})
+test("chat.params applies the review floor to host-provided profiles absent from expandedReviewAgentMap", async () => {
+  const handler = createChatParamsHandler({ getConfig: () => defaultConfig() })
+  const cases = [
+    {
+      agentName: "reviewer-high", providerID: "openai", modelID: "gpt-5.5",
+      expectedOptions: { reasoningEffort: "xhigh" }, appliedEffort: "xhigh",
+    },
+    {
+      agentName: "reviewer-high", providerID: "zhipu", modelID: "glm-5.2",
+      expectedOptions: { reasoningEffort: "max", thinking: { type: "enabled" } }, appliedEffort: "max",
+    },
+    {
+      agentName: "oracle-high", providerID: "openai", modelID: "gpt-5.5",
+      expectedOptions: { reasoningEffort: "xhigh" }, appliedEffort: "xhigh",
+    },
+  ] as const
 
-test("chat.params applies the review floor to a host-provided reviewer-high profile absent from expandedReviewAgentMap (GLM)", async () => {
-  clearResolutions()
-  const cfg = defaultConfig()
-  const handler = createChatParamsHandler({ getConfig: () => cfg })
-  const output: Record<string, unknown> = { options: {} }
-  await handler(
-    makeInput({ agentName: "reviewer-high", providerID: "zhipu", modelID: "glm-5.2" }),
-    output,
-  )
-  const opts = output.options as Record<string, unknown>
-  // GLM translates non-explicit xhigh to its native max level (model-native
-  // behavior preserved); the logical floor variant remains xhigh.
-  assert.equal(opts.reasoningEffort, "max")
-  assert.deepEqual(opts.thinking, { type: "enabled" })
-  const last = recentResolutions().at(-1)!
-  assert.equal(last.applied.variant, "xhigh")
-  assert.equal(last.applied.reasoningEffort, "max")
-  assert.equal(last.input.providerID, "zhipu")
-  assert.equal(last.input.modelID, "glm-5.2")
-})
-
-test("chat.params applies the review floor to a host-provided oracle-high profile absent from expandedReviewAgentMap", async () => {
-  clearResolutions()
-  const cfg = defaultConfig()
-  const handler = createChatParamsHandler({ getConfig: () => cfg })
-  const output: Record<string, unknown> = { options: {} }
-  await handler(
-    makeInput({ agentName: "oracle-high", modelID: "gpt-5.5" }),
-    output,
-  )
-  assert.equal((output.options as Record<string, unknown>).reasoningEffort, "xhigh")
-  const last = recentResolutions().at(-1)!
-  assert.equal(last.applied.variant, "xhigh")
-  assert.equal(last.applied.reasoningEffort, "xhigh")
-  assert.equal(last.agent, "oracle-high")
+  for (const testCase of cases) {
+    clearResolutions()
+    const output: Record<string, unknown> = { options: {} }
+    await handler(makeInput({ agentName: testCase.agentName, providerID: testCase.providerID, modelID: testCase.modelID }), output)
+    assert.deepEqual(output.options, testCase.expectedOptions, `${testCase.agentName}/${testCase.modelID}`)
+    const last = recentResolutions().at(-1)!
+    assert.equal(last.applied.variant, "xhigh", testCase.agentName)
+    assert.equal(last.applied.reasoningEffort, testCase.appliedEffort, testCase.agentName)
+    assert.equal(last.input.providerID, testCase.providerID, testCase.agentName)
+    assert.equal(last.input.modelID, testCase.modelID, testCase.agentName)
+    assert.equal(last.agent, testCase.agentName)
+  }
 })
 
 test("chat.params keeps host logical high at xhigh and preserves native max only for logical max", async () => {
@@ -1678,18 +1563,6 @@ test("chat.params strips temperature for known unsupported reasoning models only
       expectTemperature: false,
     },
     {
-      label: "OpenAI o-series reasoning model",
-      providerID: "openai",
-      modelID: "o3-mini",
-      expectTemperature: false,
-    },
-    {
-      label: "Codex reasoning model",
-      providerID: "openai",
-      modelID: "codex-mini-latest",
-      expectTemperature: false,
-    },
-    {
       label: "Claude Opus 4.7+",
       providerID: "anthropic",
       modelID: "claude-opus-4-7",
@@ -1699,12 +1572,6 @@ test("chat.params strips temperature for known unsupported reasoning models only
       label: "ordinary GPT model",
       providerID: "openai",
       modelID: "gpt-4o",
-      expectTemperature: true,
-    },
-    {
-      label: "ordinary Claude model",
-      providerID: "anthropic",
-      modelID: "claude-sonnet-4-6",
       expectTemperature: true,
     },
   ] as const

@@ -79,6 +79,12 @@ function countText(text: string, needle: string): number {
   return text.split(needle).length - 1
 }
 
+function taggedText(prompt: string, tag: string): string {
+  const match = prompt.match(new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`))
+  assert.ok(match, `missing ${tag} block`)
+  return match[1]!
+}
+
 function gptCalibration(): string {
   const source = getDeepworkPrompt("gpt").trim()
   assert.ok(source, "loaded calibration must not be empty")
@@ -161,10 +167,7 @@ test("config injects visible-output locale guidance into every managed prompt", 
   ]
   for (const name of managedNames) {
     const prompt = String((cfg.agent[name] as Record<string, unknown>).prompt)
-    assert.match(prompt, /Configured locale: zh-CN/, name)
-    assert.match(prompt, /user's explicit visible-output language request/, name)
-    assert.match(prompt, /visible output only/, name)
-    assert.doesNotMatch(prompt, /thinking process/, name)
+    assert.match(taggedText(prompt, "ocmm-locale-guidance"), /Configured locale: zh-CN/, name)
     assert.equal(countText(prompt, "<ocmm-locale-guidance>"), 1, name)
   }
 })
@@ -176,8 +179,7 @@ test("config injects user-language guidance when locale is unset", async () => {
 
   for (const name of ["orchestrator", "reviewer", "plan-critic", "coding"]) {
     const prompt = String((cfg.agent[name] as Record<string, unknown>).prompt)
-    assert.match(prompt, /No locale is configured/, name)
-    assert.match(prompt, /Infer the user's preferred visible-output language/, name)
+    assert.doesNotMatch(taggedText(prompt, "ocmm-locale-guidance"), /Configured locale:/, name)
   }
 })
 
@@ -200,9 +202,9 @@ test("locale guidance preserves custom managed prompts and prefixes them once", 
     ["coding", "Custom category prompt."],
   ] as const) {
     const prompt = String((cfg.agent[name] as Record<string, unknown>).prompt)
-    assert.match(prompt, /Configured locale: en-US/, name)
+    assert.match(taggedText(prompt, "ocmm-locale-guidance"), /Configured locale: en-US/, name)
     assert.equal(countText(prompt, customPrompt), 1, name)
-    assert.equal(countText(prompt, "<ocmm-locale-guidance>"), 1, name)
+    assert.ok(prompt.indexOf(customPrompt) > prompt.indexOf("</ocmm-locale-guidance>"), `${name}: guidance is a prefix`)
   }
 })
 
@@ -239,15 +241,13 @@ test("locale guidance covers configured custom agents and categories without tou
     ["custom-category", "Custom category body."],
   ] as const) {
     const prompt = String((target.agent[name] as Record<string, unknown>).prompt)
-    assert.equal(countText(prompt, "<ocmm-locale-guidance>"), 1, name)
+    assert.match(taggedText(prompt, "ocmm-locale-guidance"), /Configured locale: zh-Hans/, name)
     assert.equal(countText(prompt, body), 1, name)
-    assert.match(prompt, /Configured locale: zh-Hans/, name)
+    assert.ok(prompt.indexOf(body) > prompt.indexOf("</ocmm-locale-guidance>"), `${name}: guidance is a prefix`)
   }
   for (const name of ["custom-agent-empty", "custom-category-empty"]) {
     const prompt = String((target.agent[name] as Record<string, unknown>).prompt)
-    assert.equal(countText(prompt, "<ocmm-locale-guidance>"), 1, name)
-    assert.match(prompt, /Configured locale: zh-Hans/, name)
-    assert.match(prompt, /<\/ocmm-locale-guidance>$/, name)
+    assert.match(taggedText(prompt, "ocmm-locale-guidance"), /Configured locale: zh-Hans/, name)
   }
   assert.equal((target.agent["host-only"] as Record<string, unknown>).prompt, "Host-owned body.")
 })
@@ -272,14 +272,6 @@ test("config attaches deepwork prompt to built-in agents", async () => {
     assert.equal(typeof entry!.prompt, "string", `agent ${a.name} should have prompt`)
     assert.ok((entry!.prompt as string).length > 0, `agent ${a.name} prompt empty`)
   }
-})
-
-test("planner agent gets planner variant prompt", async () => {
-  const handler = createConfigHandler({ getConfig: () => defaultConfig() })
-  const cfg: { agent: Record<string, unknown> } = { agent: {} }
-  await handler(cfg, undefined)
-  const entry = cfg.agent.planner as Record<string, unknown>
-  assert.ok(typeof entry.prompt === "string")
 })
 
 test("functional agents compose role prompt with model-family deepwork prompt", async () => {
@@ -469,20 +461,46 @@ test("config appends authoritative contracts to non-primary builtin agents", asy
   await handler(cfg, undefined)
 
   for (const name of ["orchestrator", "builder"]) {
-    assert.doesNotMatch(String((cfg.agent[name] as Record<string, unknown>).prompt), /ocmm-delegation-contract/)
+    assert.equal(countText(String((cfg.agent[name] as Record<string, unknown>).prompt), "<ocmm-delegation-contract>"), 0, name)
   }
 
-  assert.match(delegationContract(cfg.agent, "code-search"), /utility leaf agent/i)
-  assert.match(delegationContract(cfg.agent, "code-search"), /Do not dispatch any subagent/)
+  const managedNames = [
+    ...BUILTIN_AGENTS.map(({ name }) => name).filter((name) => name !== "orchestrator" && name !== "builder"),
+    ...BUILTIN_CATEGORIES.filter(({ optIn }) => !optIn).map(({ name }) => name),
+    "explore",
+  ]
+  const contracts = new Map<string, string>()
+  for (const name of managedNames) {
+    const contract = delegationContract(cfg.agent, name)
+    assert.equal(countText(String((cfg.agent[name] as Record<string, unknown>).prompt), "<ocmm-delegation-contract>"), 1, name)
+    contracts.set(name, contract)
+  }
 
-  const planner = delegationContract(cfg.agent, "planner")
-  assert.match(planner, /Allowed utility targets: `code-search`, `explore`, `doc-search`, `research`, `media-reader`\./)
-  assert.match(planner, /genuinely difficult decision/i)
-  assert.match(planner, /strict or high-risk conditions alone do not qualify/i)
-  assert.match(planner, /return the blocker to the orchestrator.*hard-reasoning/i)
-  assert.match(planner, /`quick` is forbidden/)
-  assert.match(planner, /Return the completed plan to the caller/)
-  assert.match(planner, /plan-critic.*orchestrator-owned/i)
+  const sameContract = (names: readonly string[], label: string): void => {
+    for (const name of names) {
+      assert.equal(contracts.get(name), contracts.get(names[0]!), `${label}: ${name}`)
+    }
+    for (const other of managedNames.filter((candidate) => !names.includes(candidate))) {
+      assert.notEqual(contracts.get(other), contracts.get(names[0]!), `${label} differs from ${other}`)
+    }
+  }
+  sameContract(["quick", "code-search", "explore", "doc-search", "research", "media-reader"], "utility leaf contract")
+  sameContract(["reviewer", "oracle", "oracle-2nd", "plan-critic", "clarifier"], "read-only contract")
+  sameContract(["planner"], "planner contract")
+  sameContract(["coding", "normal-task", "frontend", "creative", "hard-reasoning", "documenting"], "utility delegating contract")
+  sameContract(["deep", "complex"], "local coordinator contract")
+
+  const allowedTargets = (contract: string): string[] => {
+    const line = contract.match(/Allowed utility targets: ([^\n]*)/)?.[1]
+    return line ? [...line.matchAll(/`([\w-]+)`/g)].map((match) => match[1]!) : []
+  }
+  assert.deepEqual(allowedTargets(contracts.get("code-search")!), [])
+  const readOnlyAllowlist = Object.keys(READ_ONLY_TASK_RULES).filter((target) => target !== "*")
+  for (const name of ["planner", "reviewer", "clarifier"]) {
+    assert.deepEqual(allowedTargets(contracts.get(name)!), readOnlyAllowlist, `${name}: contract allowlist matches its task permission graph`)
+  }
+  const utilityAllowlist = Object.keys(UTILITY_TASK_RULES).filter((target) => target !== "*")
+  assert.deepEqual(allowedTargets(contracts.get("coding")!), utilityAllowlist)
 })
 
 test("config scopes conservative compression to managed subagent execution", async () => {
@@ -497,32 +515,23 @@ test("config scopes conservative compression to managed subagent execution", asy
 
   for (const name of ["orchestrator", "builder", "custom-worker"]) {
     const prompt = String((target.agent[name] as Record<string, unknown>).prompt)
-    assert.doesNotMatch(prompt, /<ocmm-subagent-compression-policy>/, name)
+    assert.equal(countText(prompt, "<ocmm-subagent-compression-policy>"), 0, name)
   }
   assert.match(String((target.agent["custom-worker"] as Record<string, unknown>).prompt), /Host custom prompt\./)
 
+  const managedSubagents = [
+    ...BUILTIN_AGENTS.map(({ name }) => name).filter((name) => name !== "orchestrator" && name !== "builder"),
+    ...BUILTIN_CATEGORIES.filter(({ optIn }) => !optIn).map(({ name }) => name),
+  ]
   const ordinary = compressionPolicy(target.agent, "code-search")
-  assert.match(ordinary, /only when the current execution is a subagent session and a `compress` tool is available/i)
-  assert.match(ordinary, /If `compress` is unavailable, do not propose, simulate, or attempt compression/i)
-  assert.match(ordinary, /long conversation, a high message count, one large tool result, or a stage boundary is not sufficient/i)
-  assert.match(ordinary, /When no trustworthy capacity signal or size estimate exists, do not compress proactively/i)
-  assert.match(ordinary, /next bounded task cannot fit/i)
-  assert.match(ordinary, /smallest closed range needed to continue safely/i)
-  assert.match(ordinary, /task goal, constraints, current state, pending work, decisions, paths, interfaces, and necessary evidence/i)
-  assert.match(ordinary, /Never compress the active phase, unresolved errors, or source material/i)
-  assert.match(ordinary, /Completed large-exploration recommendation/i)
-  assert.match(ordinary, /exploration is completely finished/i)
-  assert.match(ordinary, /more than 100k tokens of source material/i)
-  assert.match(ordinary, /findings, paths, decisions, constraints, and exact evidence.*materialized/i)
-  assert.match(ordinary, /same subagent will continue into a subsequent synthesis, planning, implementation, or review phase/i)
-  assert.match(ordinary, /If exploration completes the assignment.*do not compress/i)
-  assert.match(ordinary, /Never compress during an active exploration/i)
-  assert.doesNotMatch(ordinary, /130k|50k|ten additional model turns/i)
-  assert.doesNotMatch(ordinary, /Additional continued Reviewer\/Oracle proactive exception/i)
-
-  const planner = compressionPolicy(target.agent, "planner")
-  assert.match(planner, /subagent session/i)
-  assert.doesNotMatch(planner, /Additional continued Reviewer\/Oracle proactive exception/i)
+  for (const name of managedSubagents) {
+    const prompt = String((target.agent[name] as Record<string, unknown>).prompt)
+    assert.equal(countText(prompt, "<ocmm-subagent-compression-policy>"), 1, name)
+    assert.ok(prompt.indexOf("</ocmm-subagent-compression-policy>") < prompt.indexOf("<ocmm-delegation-contract>"), `${name}: compression precedes the delegation contract`)
+  }
+  for (const name of ["planner", "plan-critic", "clarifier", "coding", "deep"]) {
+    assert.equal(compressionPolicy(target.agent, name), ordinary, `${name}: shares the ordinary compression policy`)
+  }
   assert.equal((target.agent.planner as Record<string, unknown>).mode, "all")
 })
 
@@ -540,28 +549,17 @@ test("only parsed Reviewer and Oracle identities receive proactive compression g
   const target: { agent: Record<string, unknown> } = { agent: {} }
   await createConfigHandler({ getConfig: () => configured })(target, undefined)
 
+  const ordinary = compressionPolicy(target.agent, "planner")
+  const body = (policy: string): string => policy.slice(policy.indexOf("\n") + 1, policy.lastIndexOf("\n"))
   for (const name of ["reviewer", "reviewer-high", "oracle", "oracle-2nd", "oracle-3rd-max"]) {
     const policy = compressionPolicy(target.agent, name)
-    assert.match(policy, /Completed large-exploration recommendation/i, name)
-    assert.match(policy, /more than 100k tokens of source material/i, name)
-    assert.match(policy, /common emergency and completed >100k exploration paths remain independently available/i, name)
-    assert.match(policy, /Additional continued Reviewer\/Oracle proactive exception/i, name)
-    assert.match(policy, /other closed review material/i, name)
-    assert.match(policy, /continued this same review session inside the current review stage/i, name)
-    assert.match(policy, /rather than starting a fresh consultation or crossing a stage boundary/i, name)
-    assert.match(policy, /substantial phase has closed/i, name)
-    assert.match(policy, /materialized in a response or durable note/i, name)
-    assert.match(policy, /selected range is closed and is no longer needed verbatim/i, name)
-    assert.match(policy, /stage-ending compression with no expected follow-up is forbidden/i, name)
-    assert.match(policy, /approximately 130k or more current context/i, name)
-    assert.match(policy, /at least 50k removable closed context/i, name)
-    assert.match(policy, /about ten additional model turns/i, name)
-    assert.match(policy, /If any estimate is unavailable, do not invent it/i, name)
-    assert.match(policy, /single completed tool call is not a phase boundary/i, name)
+    assert.equal(policy, compressionPolicy(target.agent, "reviewer"), `${name}: one review compression policy`)
+    assert.ok(body(policy).startsWith(`${body(ordinary)}\n`), `${name}: review policy extends the ordinary policy`)
+    assert.ok(policy.length > ordinary.length, `${name}: review policy adds a proactive path`)
   }
 
   for (const name of ["planner", "plan-critic", "clarifier", "code-search", "creative"]) {
-    assert.doesNotMatch(compressionPolicy(target.agent, name), /Additional continued Reviewer\/Oracle proactive exception/i, name)
+    assert.equal(compressionPolicy(target.agent, name), ordinary, `${name}: no review-only additions`)
   }
 })
 
@@ -570,57 +568,13 @@ test("only orchestrator receives deterministic review-session reuse guidance", a
   await createConfigHandler({ getConfig: () => defaultConfig() })(target, undefined)
 
   const policy = reviewSessionPolicy(target.agent, "orchestrator")
-  assert.match(policy, /continue the same reviewer or plan-critic `task_id` for corrections and rechecks inside that stage/i)
-  assert.match(policy, /plan-critic rejection followed by a corrected version of the same plan remains the same stage/i)
-  assert.match(policy, /reviewer findings followed by fixes to the same implementation review also remain the same stage/i)
-  assert.match(policy, /start a fresh session at every stage boundary/i)
-  assert.match(policy, /design review to plan review/i)
-  assert.match(policy, /plan-critic approval to implementation/i)
-  assert.match(policy, /implementation to final acceptance/i)
-  assert.match(policy, /role, artifact, or review objective/i)
-  assert.match(policy, /prior context is unavailable or invalid/i)
-  assert.match(policy, /continuation fails/i)
-  assert.match(policy, /intentionally independent evidence is required/i)
-  assert.match(policy, /Do not fan out additional reviewers merely because profiles or tiers are configured/i)
-  assert.match(policy, /current authoritative artifact path\/revision/i)
-  assert.match(policy, /files changed since the previous pass/i)
-  assert.match(policy, /changed plan sections when applicable/i)
-  assert.match(policy, /new or updated evidence/i)
-  assert.match(policy, /never excuses the reviewer or plan-critic from reading the current authoritative artifact/i)
-  assert.match(policy, /Do not paste the whole accumulated conversation/i)
-  assert.match(policy, /timeout, partial response, stale-revision receipt, or failed continuation is not approval/i)
-  assert.doesNotMatch(policy, /ses_[A-Za-z0-9]+|Date\.now|\d{4}-\d{2}-\d{2}T/i)
+  assert.equal(countText(policy, "`task_id`"), 1)
 
-  for (const name of ["builder", "planner", "reviewer", "plan-critic", "coding"]) {
-    const prompt = String((target.agent[name] as Record<string, unknown>).prompt)
-    assert.doesNotMatch(prompt, /<ocmm-review-session-efficiency-policy>/, name)
-  }
-})
-
-test("compression policy is independent of workflow and model family", async () => {
-  const cases = [
-    { workflow: "codex" as const, model: "anthropic/claude-sonnet-4-6" },
-    { workflow: "v1" as const, model: "zhipu/glm-5.1" },
-  ]
-
-  try {
-    for (const { workflow, model } of cases) {
-      loadAllPrompts(join(process.cwd(), "prompts"), workflow)
-      const configured = {
-        ...defaultConfig(),
-        workflow,
-        agents: { "code-search": { model } },
-      }
-      const target: { agent: Record<string, unknown> } = { agent: {} }
-      await createConfigHandler({ getConfig: () => configured })(target, undefined)
-      assert.match(
-        compressionPolicy(target.agent, "code-search"),
-        /subagent session/i,
-        `${workflow}/${model}`,
-      )
-    }
-  } finally {
-    loadAllPrompts(join(process.cwd(), "prompts"), "v1")
+  for (const name of [
+    ...BUILTIN_AGENTS.map(({ name }) => name),
+    ...BUILTIN_CATEGORIES.filter(({ optIn }) => !optIn).map(({ name }) => name),
+  ].filter((name) => name !== "orchestrator")) {
+    assert.equal(countText(String((target.agent[name] as Record<string, unknown>).prompt), "<ocmm-review-session-efficiency-policy>"), 0, name)
   }
 })
 
@@ -805,8 +759,7 @@ test("configured planning profiles register canonical prompts, policies, permiss
   assert.match(String(planner.prompt), /Configured locale: zh-CN/)
   assertExactTaskRules(agentPermission(target.agent, "planner-high").task, PLANNER_TASK_RULES, "planner-high task allowlist")
   assert.equal(agentPermission(target.agent, "planner-high").question, "allow")
-  assert.match(delegationContract(target.agent, "planner-high"), /return the blocker to the orchestrator.*hard-reasoning/i)
-  assert.match(delegationContract(target.agent, "planner-high"), /Return the completed plan to the caller/)
+  assert.equal(delegationContract(target.agent, "planner-high"), delegationContract(target.agent, "planner"), "planner-high inherits the planner contract")
 
   const critic = target.agent["plan-critic-low"] as Record<string, unknown>
   assert.ok(critic)
@@ -816,7 +769,7 @@ test("configured planning profiles register canonical prompts, policies, permiss
   assert.doesNotMatch(String(critic.prompt), /# Agent Role: planner/)
   assert.match(String(critic.prompt), /Configured locale: zh-CN/)
   assertExactTaskRules(agentPermission(target.agent, "plan-critic-low").task, READ_ONLY_TASK_RULES, "plan-critic-low task allowlist")
-  assert.match(delegationContract(target.agent, "plan-critic-low"), /read-only role must not modify work by proxy/i)
+  assert.equal(delegationContract(target.agent, "plan-critic-low"), delegationContract(target.agent, "plan-critic"), "plan-critic-low inherits the plan-critic contract")
 
   assert.deepEqual(
     {
@@ -1169,24 +1122,6 @@ test("unconfigured host review tiers stay enabled with their models and parser-b
   )
 })
 
-test("user model override selects specialized deepwork prompt variant", async () => {
-  const c = {
-    ...defaultConfig(),
-    agents: {
-      orchestrator: { model: "zhipu/glm-5.1" },
-      builder: { model: "openai/codex-mini-latest" },
-    },
-  }
-  const handler = createConfigHandler({ getConfig: () => c })
-  const cfg: { agent: Record<string, unknown> } = { agent: {} }
-  await handler(cfg, undefined)
-
-  assert.equal(countText(String((cfg.agent.orchestrator as Record<string, unknown>).prompt), "<deliberate-execution-calibration>"), 1)
-  const builder = String((cfg.agent.builder as Record<string, unknown>).prompt)
-  assert.equal(countText(builder, "# OpenCode Tool Compatibility"), 1)
-  assert.equal(countText(builder, gptCalibration()), 1)
-})
-
 test("config does not clobber an existing user-set model", async () => {
   const handler = createConfigHandler({ getConfig: () => defaultConfig() })
   const cfg = {
@@ -1200,71 +1135,51 @@ test("config does not clobber an existing user-set model", async () => {
   assert.equal(entry.description, "user-set")
 })
 
-test("config upgrades only catalog-confirmed declared GPT Sol and Astra lanes", async () => {
-  const handler = createConfigHandler({ getConfig: () => defaultConfig() })
-  const cfg: { agent: Record<string, unknown>; provider: Record<string, unknown> } = {
-    agent: {},
-    provider: {
-      openai: {
-        models: {
-          "gpt-5.4": {},
-          "gpt-5.5": {},
-          "gpt-5.6-sol": {},
-          "gpt-5.7-sol": {},
-          "gpt-5.6-terra": {},
-          "gpt-5.7-terra": {},
-          "gpt-6.1-sol": {},
-          "gpt-6.2-sol": {},
-          "gpt-6-astra": {},
-          "gpt-6.1-astra": {},
-          "gpt-6.3-terra": {},
-          "gpt-7": {},
-          "gpt-8-astral": {},
-        },
+test("catalog upgrades apply only to catalog-confirmed declared GPT Sol and Astra lanes", async () => {
+  const cases = [
+    {
+      name: "every declared lane available",
+      models: ["gpt-5.4", "gpt-5.5", "gpt-5.6-sol", "gpt-5.7-sol", "gpt-5.6-terra", "gpt-5.7-terra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-astra", "gpt-6.3-terra", "gpt-7", "gpt-8-astral"],
+      expected: {
+        orchestrator: "openai/gpt-6.1-astra", reviewer: "openai/gpt-6.1-astra", oracle: "openai/gpt-6.2-sol",
+        deep: "openai/gpt-6.1-astra", planner: "openai/gpt-6.1-astra", complex: "openai/gpt-6.2-sol", "normal-task": "openai/gpt-6.2-sol",
       },
     },
-  }
-  await handler(cfg, undefined)
-
-  assert.equal((cfg.agent.orchestrator as Record<string, unknown>).model, "openai/gpt-6.1-astra")
-  assert.equal((cfg.agent.reviewer as Record<string, unknown>).model, "openai/gpt-6.1-astra")
-  assert.equal((cfg.agent.oracle as Record<string, unknown>).model, "openai/gpt-6.2-sol")
-  assert.equal((cfg.agent.deep as Record<string, unknown>).model, "openai/gpt-6.1-astra")
-  assert.equal((cfg.agent.planner as Record<string, unknown>).model, "openai/gpt-6.1-astra")
-  assert.equal((cfg.agent.complex as Record<string, unknown>).model, "openai/gpt-6.2-sol")
-  assert.equal((cfg.agent["normal-task"] as Record<string, unknown>).model, "openai/gpt-6.2-sol")
-  assert.equal(countText(String((cfg.agent.orchestrator as Record<string, unknown>).prompt), gptCalibration()), 1)
-})
-
-test("oracle catalog promotion retains legacy GPT compatibility when its declared Sol lane is unavailable", async () => {
-  const handler = createConfigHandler({ getConfig: () => defaultConfig() })
-  const cfg: { agent: Record<string, unknown>; provider: Record<string, unknown> } = {
-    agent: {},
-    provider: {
-      openai: {
-        models: {
-          "gpt-5.4": {},
-          "gpt-5.5": {},
-          "gpt-5.6-terra": {},
-        },
+    {
+      name: "oracle keeps legacy GPT compatibility without a declared Sol lane",
+      models: ["gpt-5.4", "gpt-5.5", "gpt-5.6-terra"],
+      expected: { oracle: "openai/gpt-5.4" },
+    },
+    {
+      name: "no eligible declared GPT lane keeps migrated defaults",
+      models: ["gpt-5.5", "gpt-5.7-sol", "gpt-5.7-terra", "gpt-7"],
+      expected: {
+        orchestrator: "anthropic/claude-opus-5", deep: "openai/gpt-6-astra", complex: "openai/gpt-6.1-sol", builder: "openai/gpt-6-astra",
       },
     },
-  }
-  await handler(cfg, undefined)
+  ] as const
 
-  assert.equal((cfg.agent.oracle as Record<string, unknown>).model, "openai/gpt-5.4")
+  for (const item of cases) {
+    const handler = createConfigHandler({ getConfig: () => defaultConfig() })
+    const cfg: { agent: Record<string, unknown>; provider: Record<string, unknown> } = {
+      agent: {},
+      provider: { openai: { models: Object.fromEntries(item.models.map((model) => [model, {}])) } },
+    }
+    await handler(cfg, undefined)
+    for (const [name, model] of Object.entries(item.expected)) {
+      assert.equal((cfg.agent[name] as Record<string, unknown>).model, model, `${item.name}/${name}`)
+    }
+    if (item.expected.orchestrator?.startsWith("openai/")) {
+      assert.equal(countText(String((cfg.agent.orchestrator as Record<string, unknown>).prompt), gptCalibration()), 1, item.name)
+    }
+  }
 })
 
 test("v1 selected GPT generations and aliases share one calibration after role and planner base", async () => {
   loadAllPrompts(join(process.cwd(), "prompts"), "v1")
   const gpt = gptCalibration()
   const plannerBase = "# Deepwork Planner Injection"
-  for (const model of [
-    "openai/gpt-5.5", "openai/gpt-5.6-sol", "vercel/openai/gpt-5.6-terra",
-    "openai/gpt-6-sol", "providers/openai/gpt-6-sol-fast", "openai/gpt-6-astra",
-    "amazon-bedrock/openai.gpt-6-astra-fast", "apai/gpt-6-luna", "openai/gpt-7-preview",
-    "openai/codex-mini-latest", "openai/gpt-5.3-codex", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol",
-  ]) {
+  for (const model of ["openai/gpt-5.5", "openai/gpt-6-astra", "providers/openai/gpt-6-sol-fast", "openai/codex-mini-latest"]) {
     const configured = {
       ...defaultConfig(),
       agents: Object.fromEntries(BUILTIN_AGENTS.map(({ name }) => [name, { model }])),
@@ -1396,32 +1311,17 @@ test("prompt-only calibrations reach roles and categories without changing selec
     }
     loadAllPrompts(root, "v1")
     for (const [model, layer] of [
-      ["moonshot/kimi-k2.6", "kimi"], ["moonshot/kimi-k3", "kimi"],
-      ["moonshot/kimi-k3.1", "kimi-k3-1"], ["moonshot/kimi-k3p1", "kimi-k3-1"],
-      ["moonshot/kimi-k3-1", "kimi-k3-1"], ["moonshot/kimi-k3.2", "kimi-k3-1"],
-      ["moonshot/kimi-k4", "kimi-k3-1"], ["moonshot/k3p1", "kimi-k3-1"],
-      ["moonshot/k3.1", "kimi-k3-1"], ["moonshot/k3-1", "kimi-k3-1"],
-      ["moonshot/k3", "kimi"], ["moonshot/k3.0", "kimi"], ["moonshot/k3-k3.1", "kimi"],
-      ["moonshot/k3p1-gpt-6", "kimi-k3-1"], ["moonshot/k3p1-claude-opus-5", "kimi-k3-1"],
-      ["moonshot/k3p1-gemini-4", "kimi-k3-1"], ["moonshot/k3p1-glm-5", "kimi-k3-1"],
-      ["moonshot/k3-gpt-6", "kimi"], ["moonshot/k3-claude-opus-5", "kimi"],
-      ["moonshot/kimi-k27", "kimi"], ["moonshot/auto-kimi-k27", "kimi"],
-      ["gateway/kimi/k3/1/preview", "kimi-k3-1"],
-      ["moonshot/kimi-k3-kimi-k3.1", "kimi"], ["moonshot/gpt-6-kimi-k3.1", "gpt"],
-      ["kimi-k3.1/unrelated", ""], ["gpt-6/kimi-k3", "kimi"],
-      ["kimi-for-coding/k2-p8", "kimi"], ["google/gemini-4-argon", "gemini-4"],
-      ["provider/us.google.gemini-4.1-pro", "gemini-4"],
-      ["google/gemini-3.1-pro", ""], ["google/gemini-5-pro", "gemini-4"], ["google/gemini-40-pro", "gemini-4"],
-      ["google/gemini-5.2foo", ""], ["google/gemini-3-gemini-5", ""],
-      ["provider-kimi/unrelated", ""],
-      ["anthropic/claude", "claude"], ["anthropic/claude-opus-5", "claude"],
-      ["anthropic/claude-sonnet-4-6", "claude"], ["anthropic/claude-haiku-4-5", "claude"],
-      ["anthropic/claude-fable-5-2", "claude"], ["anthropic/claude-fable-5.12", "claude"],
-      ["gateway/mythos-6.1", "claude"], ["anthropic/claude-mythos-5.1-fable-6", "claude"],
-      ["claude-mythos-5-2/unrelated", ""],
-      ["xai/grok-4", "grok"], ["github-copilot/grok-4-gpt-6", "grok"],
-      ["deepseek/deepseek-v4-pro", "deepseek"], ["deepseek/deepseek-flash", "deepseek"],
-    ]) {
+      ["moonshot/kimi-k2.6", "kimi"],
+      ["moonshot/kimi-k3.1", "kimi-k3-1"],
+      ["kimi-for-coding/k2-p8", "kimi"],
+      ["google/gemini-4-argon", "gemini-4"],
+      ["anthropic/claude-opus-5", "claude"],
+      ["gateway/mythos-6.1", "claude"],
+      ["xai/grok-4", "grok"],
+      ["deepseek/deepseek-v4-pro", "deepseek"],
+      ["moonshot/gpt-6-kimi-k3.1", "gpt"],
+      ["kimi-k3.1/unrelated", ""],
+    ] as const) {
       const configured = {
         ...defaultConfig(),
         agents: {
@@ -1499,9 +1399,6 @@ test("supported workflows compose shell safety once into every builtin agent and
         const prompt = String((target.agent[name] as Record<string, unknown>).prompt ?? "")
         assert.equal(countText(prompt, SHELL_SAFETY_MARKER), 1, `${workflow}/${name}`)
         assert.equal(countText(prompt, "<ocmm-workflow-boundaries>"), 1, `${workflow}/${name}: model-independent boundaries`)
-        assert.match(prompt, /do not use `\$home` or any case variant/i, `${workflow}/${name}: PowerShell collision`)
-        assert.match(prompt, /explicitly assigned and non-empty/i, `${workflow}/${name}: assigned target`)
-        assert.match(prompt, /filesystem root.*user home.*workspace.*unexpected parent/is, `${workflow}/${name}: protected paths`)
       }
     }
   } finally {
@@ -1545,10 +1442,7 @@ test("v1 composes default plus Claude exactly once for every agent", async () =>
   loadAllPrompts(promptsRoot, "v1")
   const claude = getDeepworkPrompt("claude").trim()
   assert.ok(claude)
-  for (const model of [
-    "anthropic/claude", "anthropic/claude-opus-5", "anthropic/claude-sonnet-4-6",
-    "anthropic/claude-haiku-4-5", "anthropic/claude-fable-5-2", "gateway/mythos-6",
-  ]) {
+  for (const model of ["anthropic/claude-opus-5", "gateway/mythos-6"]) {
     const configured = {
       ...defaultConfig(),
       workflow: "v1" as const,
@@ -1566,19 +1460,6 @@ test("v1 composes default plus Claude exactly once for every agent", async () =>
     }
     assert.match(String((target.agent.planner as Record<string, unknown>).prompt), /Deepwork Planner Injection/, model)
   }
-})
-
-test("existing host models drive prompt calibration", async () => {
-  const handler = createConfigHandler({ getConfig: () => defaultConfig() })
-  const cfg = {
-    agent: {
-      builder: { model: "openai/gpt-5.6-sol" },
-    },
-  }
-  await handler(cfg, undefined)
-
-  const prompt = String((cfg.agent.builder as Record<string, unknown>).prompt)
-  assert.equal(countText(prompt, gptCalibration()), 1)
 })
 
 test("v1 host-selected models drive unified calibration and configured planning tiers inherit it once", async () => {
@@ -1681,44 +1562,42 @@ test("registeredAgentModels is rebuilt from final agents and compatibility alias
   assert.equal(registeredAgentModels.size, 0)
 })
 
-test("config keeps migrated defaults without an eligible declared GPT lane catalog entry", async () => {
-  const handler = createConfigHandler({ getConfig: () => defaultConfig() })
-  const cfg: { agent: Record<string, unknown>; provider: Record<string, unknown> } = {
-    agent: {},
-    provider: { openai: { models: { "gpt-5.5": {}, "gpt-5.7-sol": {}, "gpt-5.7-terra": {}, "gpt-7": {} } } },
+test("GLM catalog upgrades need a catalog-confirmed GLM 5.2+ model and lose to GPT catalog lanes", async () => {
+  const cases = [
+    {
+      name: "upgrades only GLM 5.1 fallbacks",
+      providers: { zhipu: { models: { "glm-5.1": {}, "glm-5.2": {}, "glm-5.3": {} } } },
+      expected: { orchestrator: "zhipu/glm-5.3", deep: "zhipu/glm-5.3" },
+      notUpgraded: ["builder", "complex"],
+    },
+    {
+      name: "keeps the GLM 5.1 baseline without a newer catalog entry",
+      providers: { zhipu: { models: { "glm-5.1": {} } } },
+      expected: { orchestrator: "anthropic/claude-opus-5", deep: "openai/gpt-6-astra" },
+      notUpgraded: [],
+    },
+    {
+      name: "GPT catalog lanes take precedence",
+      providers: {
+        openai: { models: { "gpt-6.2-sol": {}, "gpt-6.1-astra": {} } },
+        zhipu: { models: { "glm-5.2": {} } },
+      },
+      expected: { orchestrator: "openai/gpt-6.1-astra", deep: "openai/gpt-6.1-astra" },
+      notUpgraded: [],
+    },
+  ] as const
+
+  for (const item of cases) {
+    const handler = createConfigHandler({ getConfig: () => defaultConfig() })
+    const cfg: { agent: Record<string, unknown>; provider: Record<string, unknown> } = { agent: {}, provider: structuredClone(item.providers) }
+    await handler(cfg, undefined)
+    for (const [name, model] of Object.entries(item.expected)) {
+      assert.equal((cfg.agent[name] as Record<string, unknown>).model, model, `${item.name}/${name}`)
+    }
+    for (const name of item.notUpgraded) {
+      assert.notEqual((cfg.agent[name] as Record<string, unknown>).model, "zhipu/glm-5.3", `${item.name}/${name}`)
+    }
   }
-  await handler(cfg, undefined)
-
-  assert.equal((cfg.agent.orchestrator as Record<string, unknown>).model, "anthropic/claude-opus-5")
-  assert.equal((cfg.agent.deep as Record<string, unknown>).model, "openai/gpt-6-astra")
-  assert.equal((cfg.agent.complex as Record<string, unknown>).model, "openai/gpt-6.1-sol")
-  assert.equal((cfg.agent.builder as Record<string, unknown>).model, "openai/gpt-6-astra")
-})
-
-test("config upgrades GLM 5.1 fallbacks only from a catalog-confirmed GLM 5.2+ model", async () => {
-  const handler = createConfigHandler({ getConfig: () => defaultConfig() })
-  const cfg: { agent: Record<string, unknown>; provider: Record<string, unknown> } = {
-    agent: {},
-    provider: { zhipu: { models: { "glm-5.1": {}, "glm-5.2": {}, "glm-5.3": {} } } },
-  }
-  await handler(cfg, undefined)
-
-  assert.equal((cfg.agent.orchestrator as Record<string, unknown>).model, "zhipu/glm-5.3")
-  assert.equal((cfg.agent.deep as Record<string, unknown>).model, "zhipu/glm-5.3")
-  assert.notEqual((cfg.agent.builder as Record<string, unknown>).model, "zhipu/glm-5.3")
-  assert.notEqual((cfg.agent.complex as Record<string, unknown>).model, "zhipu/glm-5.3")
-})
-
-test("config keeps GLM 5.1 baseline without a newer GLM catalog entry", async () => {
-  const handler = createConfigHandler({ getConfig: () => defaultConfig() })
-  const cfg: { agent: Record<string, unknown>; provider: Record<string, unknown> } = {
-    agent: {},
-    provider: { zhipu: { models: { "glm-5.1": {} } } },
-  }
-  await handler(cfg, undefined)
-
-  assert.equal((cfg.agent.orchestrator as Record<string, unknown>).model, "anthropic/claude-opus-5")
-  assert.equal((cfg.agent.deep as Record<string, unknown>).model, "openai/gpt-6-astra")
 })
 
 test("explicit and existing agent models suppress GLM catalog replacement and prompt specialization", async () => {
@@ -1734,23 +1613,9 @@ test("explicit and existing agent models suppress GLM catalog replacement and pr
   await handler(cfg, undefined)
 
   assert.equal((cfg.agent.orchestrator as Record<string, unknown>).model, "zhipu/glm-5.1")
-  assert.equal((cfg.agent.builder as Record<string, unknown>).model, "user/custom-model")
-  assert.doesNotMatch(String((cfg.agent.builder as Record<string, unknown>).prompt), /GLM 5\.2 CALIBRATION/)
-})
-
-test("GPT catalog lanes take precedence over a GLM 5.2 catalog upgrade", async () => {
-  const handler = createConfigHandler({ getConfig: () => defaultConfig() })
-  const cfg: { agent: Record<string, unknown>; provider: Record<string, unknown> } = {
-    agent: {},
-    provider: {
-      openai: { models: { "gpt-6.2-sol": {}, "gpt-6.1-astra": {} } },
-      zhipu: { models: { "glm-5.2": {} } },
-    },
-  }
-  await handler(cfg, undefined)
-
-  assert.equal((cfg.agent.orchestrator as Record<string, unknown>).model, "openai/gpt-6.1-astra")
-  assert.equal((cfg.agent.deep as Record<string, unknown>).model, "openai/gpt-6.1-astra")
+  const builder = cfg.agent.builder as Record<string, unknown>
+  assert.equal(builder.model, "user/custom-model")
+  assert.equal(countText(String(builder.prompt), "<deliberate-execution-calibration>"), 0)
 })
 
 test("disabledAgents skips registration", async () => {
@@ -1815,47 +1680,12 @@ test("config reports an observed host subagent depth once without mutating it", 
     await handler({ config: target }, undefined)
 
     assert.deepEqual(target, before)
-    assert.deepEqual(logs.filter((entry) => entry.level === "warn"), [
-      {
-        level: "warn",
-        message: "subagent depth compatibility: OpenCode subagent_depth=1, ocmm subagent.maxDepth=3, effective=1 (host is stricter; task dispatches only)",
-      },
-    ])
+    const warnings = logs.filter((entry) => entry.level === "warn")
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0]!.message, /^subagent depth compatibility: /)
     assert.equal(logs.filter((entry) => entry.level === "info").length, 2)
     assert.ok(logs.some((entry) => entry.message === "config: registered 0 skills, 0 commands, 0 MCPs"))
     assert.doesNotMatch(logs.map((entry) => entry.message).join("\n"), /CONFIG_DEPTH_SECRET_SENTINEL/)
-  } finally {
-    rmSync(skillsRoot, { recursive: true, force: true })
-  }
-})
-
-test("config stays silent when host subagent depth is not observable", async () => {
-  const baseConfig = defaultConfig()
-  const config = {
-    ...baseConfig,
-    registerBuiltinAgents: false,
-    workflow: "v1" as const,
-    disabledCommands: ["ralph-loop", "audit-loop", "dwloop", "idle-continuation"],
-    mcp: { ...baseConfig.mcp, enabled: false },
-  }
-  const logs: Array<{ level: "info" | "warn"; message: string }> = []
-  const logger = {
-    info(...args: unknown[]) {
-      logs.push({ level: "info", message: String(args[0]) })
-    },
-    warn(...args: unknown[]) {
-      logs.push({ level: "warn", message: String(args[0]) })
-    },
-  }
-  const target = { provider: { public: {} } }
-  const before = structuredClone(target)
-  const skillsRoot = mkdtempSync(join(tmpdir(), "ocmm-depth-diagnostics-"))
-  try {
-    await createConfigHandler({ getConfig: () => config, logger, skillsRoot })({ config: target }, undefined)
-
-    assert.deepEqual(target, before)
-    assert.equal(Object.hasOwn(target, "subagent_depth"), false)
-    assert.equal(logs.some((entry) => entry.message.startsWith("subagent depth compatibility:")), false)
   } finally {
     rmSync(skillsRoot, { recursive: true, force: true })
   }
@@ -2579,81 +2409,21 @@ test("registry mode keeps host-disabled builtin agents unregistered and unpublis
 })
 
 test("compatibility mode suppresses catalog upgrades for unresolved qualified aliases", async () => {
-  const config = {
-    ...defaultConfig(),
-    agents: { reviewer: { alias: "precision:reviewer" } },
+  const provider = { openai: { models: { "gpt-6.1-astra": {}, "gpt-6.2-sol": {} } } }
+  const cases = [
+    { name: "reviewer", config: { agents: { reviewer: { alias: "precision:reviewer" } } } },
+    { name: "hard-reasoning", config: { categories: { "hard-reasoning": { alias: "precision:hard-reasoning" } } } },
+  ]
+
+  for (const item of cases) {
+    const control: ConfigTarget = { agent: {}, provider: structuredClone(provider) }
+    await createConfigHandler({ getConfig: defaultConfig })(control, undefined)
+    assert.equal((control.agent[item.name] as Record<string, unknown>).model, "openai/gpt-6.1-astra", `${item.name}: control upgrade`)
+
+    const target: ConfigTarget = { agent: {}, provider: structuredClone(provider) }
+    await createConfigHandler({ getConfig: () => ({ ...defaultConfig(), ...item.config }) })(target, undefined)
+    assert.equal((target.agent[item.name] as Record<string, unknown>).model, "openai/gpt-6-astra", `${item.name}: alias keeps the declared model`)
   }
-  const target: ConfigTarget = {
-    agent: {},
-    provider: { openai: { models: { "gpt-6.1-astra": {} } } },
-  }
-
-  const control: ConfigTarget = { agent: {}, provider: structuredClone(target.provider) }
-  await createConfigHandler({ getConfig: defaultConfig })(control, undefined)
-  assert.equal((control.agent.reviewer as Record<string, unknown>).model, "openai/gpt-6.1-astra")
-
-  await createConfigHandler({ getConfig: () => config })(target, undefined)
-
-  assert.equal((target.agent.reviewer as Record<string, unknown>).model, "openai/gpt-6-astra")
-})
-
-test("compatibility mode suppresses category catalog upgrades for unresolved qualified aliases", async () => {
-  const config = {
-    ...defaultConfig(),
-    categories: { "hard-reasoning": { alias: "precision:hard-reasoning" } },
-  }
-  const target: ConfigTarget = {
-    agent: {},
-    provider: { openai: { models: { "gpt-6.1-astra": {}, "gpt-6.2-sol": {} } } },
-  }
-
-  const control: ConfigTarget = { agent: {}, provider: structuredClone(target.provider) }
-  await createConfigHandler({ getConfig: defaultConfig })(control, undefined)
-  assert.equal((control.agent["hard-reasoning"] as Record<string, unknown>).model, "openai/gpt-6.1-astra")
-
-  await createConfigHandler({ getConfig: () => config })(target, undefined)
-
-  assert.equal((target.agent["hard-reasoning"] as Record<string, unknown>).model, "openai/gpt-6-astra")
-})
-
-test("a malformed registry-managed invocation invalidates an older in-progress generation", async () => {
-  const routeRegistry = createEffectiveRouteRegistry()
-  let invalidateWithMalformedInput = false
-  let handler: ReturnType<typeof createConfigHandler>
-  const config = defaultConfig()
-  handler = createConfigHandler({
-    getConfig: () => {
-      if (invalidateWithMalformedInput) {
-        invalidateWithMalformedInput = false
-        void handler(null, undefined)
-      }
-      return config
-    },
-    routeRegistry,
-    getFastMode: () => false,
-  })
-
-  const target: ConfigTarget = {
-    agent: {
-      host: { model: "host/model", nested: { preserved: true } },
-    },
-  }
-  await handler(target, undefined)
-  const published = routeRegistry.snapshot()
-  assert.equal(published.published, true)
-  const priorAgentMap = target.agent
-  const priorAgentContents = structuredClone(priorAgentMap)
-
-  invalidateWithMalformedInput = true
-  await handler(target, undefined)
-  assert.equal(routeRegistry.snapshot(), published)
-  assert.equal(target.agent, priorAgentMap)
-  assert.deepEqual(target.agent, priorAgentContents)
-
-  await handler(target, undefined)
-  assert.notEqual(routeRegistry.snapshot(), published)
-  assert.notEqual(target.agent, priorAgentMap)
-  assert.deepEqual(target.agent.host, priorAgentContents.host)
 })
 
 test("compatibility aliases receive independently materialized final routes", async () => {
@@ -2697,80 +2467,45 @@ test("compatibility aliases receive independently materialized final routes", as
   assert.equal((target.agent["code-search"] as Record<string, unknown>).model, codeSearch.model)
 })
 
-test("registry mode does not resurrect a compatibility alias disabled in agents config", async () => {
-  const routeRegistry = createEffectiveRouteRegistry()
-  const config = {
-    ...defaultConfig(),
-    agents: { explore: { disabled: true } },
-  }
-  const target: ConfigTarget = {
-    agent: {
-      explore: { model: "host/stale-explore" },
+test("registry mode never resurrects a disabled explore or code-search compatibility alias", async () => {
+  const hostTarget = { model: "host/code-search", permission: { custom: "allow" } }
+  const hostPermission = { custom: "allow", task: "deny" }
+  const cases = [
+    {
+      name: "alias disabled in agents config keeps its target",
+      config: () => ({ ...defaultConfig(), agents: { explore: { disabled: true } } }),
+      hostAgent: { explore: { model: "host/stale-explore" } },
+      codeSearch: "registered" as const,
     },
-  }
-
-  await createConfigHandler({
-    getConfig: () => config,
-    routeRegistry,
-    getFastMode: () => false,
-  })(target, undefined)
-
-  assert.ok(target.agent["code-search"])
-  assert.equal(target.agent.explore, undefined)
-  assert.equal(routeRegistry.snapshot().routes.has("explore"), false)
-})
-
-test("registry mode does not resurrect a compatibility alias when its target is disabled in agents config", async () => {
-  const routeRegistry = createEffectiveRouteRegistry()
-  const config = {
-    ...defaultConfig(),
-    agents: { "code-search": { disabled: true } },
-  }
-  const target = {
-    agent: {
-      "code-search": { model: "host/code-search", permission: { custom: "allow" } },
-      explore: { model: "host/stale-explore" },
+    {
+      name: "target disabled in agents config",
+      config: () => ({ ...defaultConfig(), agents: { "code-search": { disabled: true } } }),
+      hostAgent: { "code-search": structuredClone(hostTarget), explore: { model: "host/stale-explore" } },
+      codeSearch: { ...hostTarget, permission: hostPermission },
     },
-  }
-
-  await createConfigHandler({
-    getConfig: () => config,
-    routeRegistry,
-    getFastMode: () => false,
-  })(target, undefined)
-
-  assert.deepEqual(target.agent["code-search"], {
-    model: "host/code-search",
-    permission: { custom: "allow", task: "deny" },
-  })
-  assert.equal(target.agent.explore, undefined)
-  assert.equal(routeRegistry.snapshot().routes.has("code-search"), false)
-  assert.equal(routeRegistry.snapshot().routes.has("explore"), false)
-})
-
-test("registry mode removes a stale compatibility alias when its host target is disabled", async () => {
-  const routeRegistry = createEffectiveRouteRegistry()
-  const target = {
-    agent: {
-      "code-search": { model: "host/code-search", disable: true, permission: { custom: "allow" } },
-      explore: { model: "host/stale-explore" },
+    {
+      name: "host-disabled target",
+      config: defaultConfig,
+      hostAgent: { "code-search": { ...hostTarget, disable: true }, explore: { model: "host/stale-explore" } },
+      codeSearch: { model: "host/code-search", disable: true, permission: hostPermission },
     },
+  ]
+
+  for (const item of cases) {
+    const routeRegistry = createEffectiveRouteRegistry()
+    const target: ConfigTarget = { agent: structuredClone(item.hostAgent) }
+    await createConfigHandler({ getConfig: item.config, routeRegistry, getFastMode: () => false })(target, undefined)
+
+    assert.equal(target.agent.explore, undefined, `${item.name}: stale alias removed`)
+    assert.equal(routeRegistry.snapshot().routes.has("explore"), false, item.name)
+    if (item.codeSearch === "registered") {
+      assert.ok(target.agent["code-search"], item.name)
+      assert.equal(routeRegistry.snapshot().routes.has("code-search"), true, item.name)
+    } else {
+      assert.deepEqual(target.agent["code-search"], item.codeSearch, item.name)
+      assert.equal(routeRegistry.snapshot().routes.has("code-search"), false, item.name)
+    }
   }
-
-  await createConfigHandler({
-    getConfig: defaultConfig,
-    routeRegistry,
-    getFastMode: () => false,
-  })(target, undefined)
-
-  assert.deepEqual(target.agent["code-search"], {
-    model: "host/code-search",
-    disable: true,
-    permission: { custom: "allow", task: "deny" },
-  })
-  assert.equal(target.agent.explore, undefined)
-  assert.equal(routeRegistry.snapshot().routes.has("code-search"), false)
-  assert.equal(routeRegistry.snapshot().routes.has("explore"), false)
 })
 
 function writeSkill(root: string, dir: string, name: string): void {

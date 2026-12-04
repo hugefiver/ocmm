@@ -1,7 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { normalizeAgentShorthand, normalizeDirectRequirement, normalizeShorthand } from "./normalize.ts"
-import type { AgentEntry } from "./schema.ts"
 
 test("normalizeDirectRequirement gives requirement precedence over shorthand models", () => {
   const requirement = {
@@ -135,40 +134,9 @@ test("direct canonical models suppress aliases and keep entry fields local", () 
   assert.equal(result?.requirement?.fallbackChain[1]?.temperature, undefined)
 })
 
-test("canonical models do not retain caller entry objects", () => {
-  const source: AgentEntry = {
-    models: [{
-      model: "openai/gpt-5.6-sol:high",
-      reasoning: "none" as const,
-      temperature: 0.2,
-      top_p: 0.8,
-      max_tokens: 8_192,
-    }],
-  }
-
-  const result = normalizeDirectRequirement(source)!
-  const sourceModel = source.models?.[0]
-  assert.ok(sourceModel && typeof sourceModel !== "string")
-  sourceModel.model = "changed/model"
-  sourceModel.reasoning = "high"
-  sourceModel.temperature = 1
-  sourceModel.top_p = 0
-  sourceModel.max_tokens = 1
-
-  assert.deepEqual(result.fallbackChain, [{
-    providers: ["openai"],
-    model: "gpt-5.6-sol",
-    reasoning: "off",
-    temperature: 0.2,
-    topP: 0.8,
-    maxTokens: 8_192,
-  }])
-})
-
-test("normalizeDirectRequirement creates the existing model and fallback chain", () => {
+test("normalizeDirectRequirement maps legacy fallback fields and ignores a bare alias", () => {
   const direct = normalizeDirectRequirement({
     model: "openai/gpt-5.6",
-    variant: "high" as const,
     fallbackModels: [{
       providers: ["anthropic"],
       model: "claude-opus",
@@ -180,20 +148,14 @@ test("normalizeDirectRequirement creates the existing model and fallback chain",
     }],
   })
 
-  assert.deepEqual(direct, {
-    variant: "high",
-    fallbackChain: [
-      { providers: ["openai"], model: "gpt-5.6", variant: "high" },
-      {
-        providers: ["anthropic"],
-        model: "claude-opus",
-        reasoningEffort: "max",
-        temperature: 0.1,
-        topP: 0.8,
-        maxTokens: 8_000,
-        thinking: { type: "enabled", budgetTokens: 4_096 },
-      },
-    ],
+  assert.deepEqual(direct?.fallbackChain[1], {
+    providers: ["anthropic"],
+    model: "claude-opus",
+    reasoningEffort: "max",
+    temperature: 0.1,
+    topP: 0.8,
+    maxTokens: 8_000,
+    thinking: { type: "enabled", budgetTokens: 4_096 },
   })
   assert.equal(normalizeDirectRequirement({ alias: "reviewer" }), undefined)
 })

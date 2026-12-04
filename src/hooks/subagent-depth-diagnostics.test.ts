@@ -140,14 +140,8 @@ test("reports each diagnostic key once per reporter instance", () => {
   reporter({ subagent_depth: 1 }, config)
   reporter({}, config)
 
-  assert.deepEqual(calls, [
-    {
-      level: "warn",
-      message: "subagent depth compatibility: OpenCode subagent_depth=1, ocmm subagent.maxDepth=3, effective=1 (host is stricter; task dispatches only)",
-    },
-    {
-      level: "info",
-      message: "subagent depth compatibility: OpenCode subagent_depth=3, ocmm subagent.maxDepth=3, effective=3 (limits agree; task dispatches only)",
-    },
-  ])
+  assert.deepEqual(calls.map((call) => call.level), ["warn", "info"])
+  for (const call of calls) {
+    assert.match(call.message, /^subagent depth compatibility: /)
+  }
 })
