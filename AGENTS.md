@@ -16,6 +16,12 @@ For multi-task or parallel work, workers run lightweight local checks relevant t
 
 Reuse passing evidence when it still covers the current claim and no change materially affects tested behavior or interfaces. Unchanged code needs no rerun absent a relevant change; dependency/environment changes during long tasks and unrelated parallel code edits don't automatically invalidate evidence. Assess concrete relevance, rerun only affected or missing checks, and report uncovered risks; don't call a behavior/interface-affecting change unrelated or treat failed/stale evidence as a pass. Safety/data/API/permission boundaries, required release checks, and explicit user verification requirements remain binding.
 
+## Unit Tests, Test Suites, and Cleanup
+
+- **Writing tests and suites**: Extend existing module/feature test files and table-drive closely related cases instead of creating fragmented single-case files or duplicate fixtures. Test observable behavior, public interfaces, protocol contracts, and real safety/input boundaries. Do not write self-proving assertions that mirror implementation helpers, constant-table mirrors, prose/wording locks, or production hooks added solely for tests. Use compile-time type checks for pure type contracts.
+- **Retaining and updating tests**: Retain tests that provide non-redundant coverage of active requirements, external/protocol boundaries, safety/permission invariants, or concrete regressions. When production behavior, build externals, or fixture contracts change, update affected test fixtures and suites in the same change. When a feature, helper, or script is removed, delete its dedicated tests and orphaned fixtures instead of keeping stale suites or testing its absence.
+- **Cleaning up one-off tests and scripts**: Keep ad-hoc repros, one-off probe/smoke scripts, temporary debug harnesses, and scratch evidence out of `test/`, `scripts/`, and Git history. Run disposable probes in task-owned temp directories and delete temporary test files, artifacts, and scripts once verification finishes.
+
 ## Final-State Artifacts and Regression Tests
 
 - Documents, code and comments, tests, and commit messages describe only the concise final requirements, design, and behavior. Update the relevant content directly; do not retain development narratives, decision histories, intermediate changes, rejected alternatives, or decision counterexamples. Trace history through the Git commit tree. Only documents with a strictly chronological purpose, such as roadmaps and changelogs, record changes over time.
