@@ -11,6 +11,8 @@ import {
   isGeminiModel,
   isGemini4PromptModel,
   isGpt61OrLaterSolModel,
+  isGpt63OrLaterAstraPromptModel,
+  isGpt6AstraModel,
   isGpt6LunaModel,
   isGpt6SolModel,
   isGptModel,
@@ -67,6 +69,33 @@ test("Sol and Luna lane matchers accept only their own names across provider pre
   for (const modelID of ["gpt-6-astra", "gpt-6-solar", "gpt-6-solstice", "gpt-6-lunar", "unrelated"]) {
     assert.equal(isGpt6SolModel(modelID), false, modelID)
     assert.equal(isGpt6LunaModel(modelID), false, modelID)
+  }
+})
+
+test("Astra effort detection covers 6.x point releases and later generations", () => {
+  for (const modelID of [
+    "gpt-6-astra", "gpt-6.1-astra", "gpt-6.2-astra-high", "openai/gpt-6.3-astra-fast",
+    "GPT-6.4 Astra", "gpt-7-astra", "astra-6.2", "6.3-astra",
+  ]) {
+    assert.equal(isGpt6AstraModel(modelID), true, modelID)
+  }
+  for (const modelID of ["gpt-5.6-astra", "gpt-6.3-sol", "gpt-6.3", "gpt-6-astral", "codex-mini"]) {
+    assert.equal(isGpt6AstraModel(modelID), false, modelID)
+  }
+})
+
+test("6.3+ Astra prompt detection requires the GPT family, Astra lane, and version boundary", () => {
+  for (const modelID of [
+    "gpt-6.3-astra", "gpt-6.3-astra-fast", "openai/gpt-6.3-astra", "GPT-6.3 Astra",
+    "gpt-6.4-astra", "gpt-7-astra", "astra-6.3", "6.3-astra", "gpt-6.3-astra-codex",
+  ]) {
+    assert.equal(isGpt63OrLaterAstraPromptModel(modelID), true, modelID)
+  }
+  for (const modelID of [
+    "gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-astra-high", "gpt-6.3-sol", "gpt-6.3-luna",
+    "gpt-6.3-terra", "gpt-6.3", "gpt-5.3-codex", "codex-mini-latest",
+  ]) {
+    assert.equal(isGpt63OrLaterAstraPromptModel(modelID), false, modelID)
   }
 })
 

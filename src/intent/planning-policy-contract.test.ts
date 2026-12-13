@@ -10,7 +10,7 @@ import { loadAllPrompts } from "./prompt-loader.ts"
 
 test("planning role composition orders and deduplicates synthetic model layers", async () => {
   const root = mkdtempSync(join(tmpdir(), "ocmm-planning-composition-"))
-  const variants = ["default", "gpt", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"]
+  const variants = ["default", "gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"]
   const roles = ["orchestrator", "reviewer", "planner", "clarifier", "plan-critic"]
   const marker = (area: string, name: string) => `[fixture:${area}:${name}]`
   try {
@@ -31,6 +31,7 @@ test("planning role composition orders and deduplicates synthetic model layers",
 
       for (const [model, selectedVariant, calibration] of [
         ["openai/gpt-5.5", "gpt", "gpt"],
+        ["openai/gpt-6.3-astra", "gpt-6-3-astra", "gpt-6-3-astra"],
         ["openai/codex-mini-latest", "codex", "gpt"],
         ["anthropic/claude-sonnet-4-6", "default", "claude"],
         ["xai/grok-4", "default", "grok"],

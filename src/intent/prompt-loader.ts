@@ -2,7 +2,7 @@
  * Loads markdown prompts from disk at plugin startup.
  *
  * Layout under <pluginRoot>/prompts/<workflow>/:
- *     deepwork/{default,gpt,claude,grok,deepseek,gemini,gemini-4,glm,codex,planner,kimi,kimi-k3-1,swe-2}.md
+ *     deepwork/{default,gpt,gpt-6-3-astra,claude,grok,deepseek,gemini,gemini-4,glm,codex,planner,kimi,kimi-k3-1,swe-2}.md
  *     agents/{orchestrator,reviewer,planner,clarifier,plan-critic}.md
  *     category/{frontend,creative,hard-reasoning,research,quick,coding,normal-task,complex,deep,documenting,cross-cutting}.md
  *
@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isPlannerAgent } from "./detectors.ts"
-import { classifyModelFamily, recognizeModelName, isGemini4PromptModel, isKimiK31OrLaterPromptModel, isKimiPromptModel, type ModelFamily } from "./model-family.ts"
+import { classifyModelFamily, recognizeModelName, isGemini4PromptModel, isGpt63OrLaterAstraPromptModel, isKimiK31OrLaterPromptModel, isKimiPromptModel, type ModelFamily } from "./model-family.ts"
 import { log } from "../shared/logger.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -27,7 +27,7 @@ const DEFAULT_PROMPTS_ROOT = join(HERE, "..", "..", "prompts")
 export type Workflow = "v1" | "codex"
 
 type DeepworkVariant = "default" | "gemini" | "glm" | "codex" | "planner" | ModelCalibrationVariant
-export type ModelCalibrationVariant = "gpt" | "claude" | "grok" | "deepseek" | "kimi" | "kimi-k3-1" | "gemini-4" | "swe-2"
+export type ModelCalibrationVariant = "gpt" | "gpt-6-3-astra" | "claude" | "grok" | "deepseek" | "kimi" | "kimi-k3-1" | "gemini-4" | "swe-2"
 type AgentPromptName = "orchestrator" | "reviewer" | "planner" | "clarifier" | "plan-critic"
 type CategoryName =
   | "frontend"
@@ -42,7 +42,7 @@ type CategoryName =
   | "documenting"
   | "cross-cutting"
 
-const DEEPWORK_VARIANTS: DeepworkVariant[] = ["default", "gpt", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"]
+const DEEPWORK_VARIANTS: DeepworkVariant[] = ["default", "gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"]
 const AGENT_PROMPT_NAMES: AgentPromptName[] = ["orchestrator", "reviewer", "planner", "clarifier", "plan-critic"]
 const CATEGORY_NAMES: CategoryName[] = [
   "frontend",
@@ -136,11 +136,14 @@ export function pickDeepworkVariantForAgent(opts: {
 
 export function pickModelBaseCalibrationVariant(
   modelID: string,
-): "codex" | "gpt" | "gemini" | "glm" | null {
+): "codex" | "gpt" | "gpt-6-3-astra" | "gemini" | "glm" | null {
   const model = recognizeModelName(modelID, true)
-  const family = model?.codex ? "codex" : model?.kind
-  if (family === "codex" || family === "gpt" || family === "gemini" || family === "glm") {
-    return family
+  if (model?.codex) return "codex"
+  if (model?.kind === "gpt") {
+    return isGpt63OrLaterAstraPromptModel(modelID) ? "gpt-6-3-astra" : "gpt"
+  }
+  if (model?.kind === "gemini" || model?.kind === "glm") {
+    return model.kind
   }
   return null
 }
@@ -154,10 +157,16 @@ export function pickModelCalibrationVariants(
   if (model?.kind === "grok") return ["grok"]
   if (model?.kind === "deepseek") return ["deepseek"]
   if (model?.kind === "kimi") return [isKimiK31OrLaterPromptModel(modelID) ? "kimi-k3-1" : "kimi"]
-  if (model?.kind === "gpt" || model?.codex) return ["gpt"]
+  if (model?.kind === "gpt" || model?.codex) {
+    return [isGpt63OrLaterAstraPromptModel(modelID) ? "gpt-6-3-astra" : "gpt"]
+  }
   if (isGemini4PromptModel(modelID)) return ["gemini-4"]
   if (model?.swe2OrLater) return ["swe-2"]
   return []
+}
+
+export function getModelCalibrationPrompts(modelID: string): string[] {
+  return pickModelCalibrationVariants(modelID).map((variant) => getDeepworkPrompt(variant))
 }
 
 export function getDeepworkPrompt(variant: DeepworkVariant): string {

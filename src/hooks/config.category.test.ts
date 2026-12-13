@@ -267,12 +267,14 @@ test("Codex config gives every builtin category one final-model calibration", as
       const baseMarker = {
         codex: "# Codex Tool Compatibility",
         gpt: "<outcome-execution-calibration>",
+        "gpt-6-3-astra": "<intent-and-delivery-calibration>",
         gemini: "<precision-execution-calibration>",
         glm: "<deliberate-execution-calibration>",
         default: "# Deepwork Workflow Prompt - default",
       }[base]
       const additiveMarkers = {
         gpt: "<outcome-execution-calibration>",
+        "gpt-6-3-astra": "<intent-and-delivery-calibration>",
         kimi: KIMI_MARKER,
         "gemini-4": "<evidence-reliability-calibration>",
         "swe-2": SWE_2_MARKER,
@@ -284,7 +286,7 @@ test("Codex config gives every builtin category one final-model calibration", as
       assert.equal(countText(prompt, "# Codex Tool Compatibility"), 1, category.name)
       assert.equal(countText(prompt, claudeCalibration()), pickModelCalibrationVariants(modelID).includes("claude") ? 1 : 0, category.name)
       for (const [variant, marker] of Object.entries(additiveMarkers)) {
-        const expected = pickModelCalibrationVariants(modelID).includes(variant as "gpt" | "kimi" | "gemini-4" | "swe-2") ? 1 : 0
+        const expected = pickModelCalibrationVariants(modelID).includes(variant as "gpt" | "gpt-6-3-astra" | "kimi" | "gemini-4" | "swe-2") ? 1 : 0
         assert.equal(countText(prompt, marker), expected, `${category.name}/${variant}`)
       }
     }

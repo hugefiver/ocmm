@@ -1306,7 +1306,7 @@ test("prompt-only calibrations reach roles and categories without changing selec
       writeFileSync(join(root, "v1", "agents", `${role}.md`), `[role:${role}]`)
     }
     writeFileSync(join(root, "v1", "category", "coding.md"), "[role:coding]")
-    for (const variant of ["default", "gpt", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"]) {
+    for (const variant of ["default", "gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"]) {
       writeFileSync(join(root, "v1", "deepwork", `${variant}.md`), `[layer:${variant}]`)
     }
     loadAllPrompts(root, "v1")

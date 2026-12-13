@@ -30,6 +30,10 @@ Test the affected component at the narrowest width it actually reaches in a supp
 - **Identical Conditions**: Post-change screenshots MUST be captured with the exact same 6 parameters.
 - **No Fake Baselines**: If a pre-change baseline was not captured before editing, **never** revert code temporarily to fabricate a retroactive baseline, and **never** disguise a post-change capture as a "before" state. Explicitly disclose that comparative baseline evidence is unavailable, and verify the post-change state directly against requirements.
 
+### Delivery Image Density
+
+For images delivered to people (chat, Slack, Notion or reports), render at `deviceScaleFactor: 2` with the same CSS viewport. Check that the PNG has twice the CSS width and height; never upscale a 1× frame. Keep device-emulation and reference-diff frames at their specified density.
+
 ---
 
 ## 2. Defect vs. Taste Distinction
@@ -151,6 +155,16 @@ Visual QA applies to non-interactive documents and data visualizations:
 - **SVG Charts**: Verify `viewBox`, aspect ratios, coordinate scales, label readability, stroke contrast, and clean vector rendering without clipping.
 - **Printable Documents (`@media print`)**: Verify printable page margins, pagination, page breaks (`break-inside: avoid`), header/footer consistency, and readable high-contrast print styles.
 - **Data Reports & Dashboards**: Maintain dense, readable tabular hierarchy, proper number formatting, column alignment, and clear table headers.
+
+### Terminal Truecolor Fills
+
+Inspect background block fills in the true-color PNG separately from text contrast. Flag a broad high-chroma fill that draws attention away from the active row or status; name the region. A small saturated accent that identifies a state is not the same defect.
+
+### Korean Typography Craft Floor
+
+| Check | Floor | Measurement |
+| --- | --- | --- |
+| Korean (Hangul) copy | Give body lines at least 1.35 times the font size. Keep words together in headings and labels (`word-break: keep-all`) and set `lang` to Korean on the page or passage. | Computed `line-height` / `font-size` on body copy, computed `word-break` on headings and labels, and `:lang(ko)` on each sample. |
 
 ---
 

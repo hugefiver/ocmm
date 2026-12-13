@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { BUILTIN_AGENTS } from "../data/agents.ts"
 import { BUILTIN_CATEGORIES } from "../data/categories.ts"
 import { loadBuiltinCommands, type CommandDefinition } from "../commands/builtin.ts"
-import { getAgentPrompt, getAvoidAiSlopPrompt, getCategoryModelCalibration, getCategoryPrompt, getDeepworkPrompt, getDelegationHandoff, getExecutionGuidance, getShellSafetyPrompt, pickDeepworkVariantForAgent, pickModelBaseCalibrationVariant, pickModelCalibrationVariants } from "../intent/prompt-loader.ts"
+import { getAgentPrompt, getAvoidAiSlopPrompt, getCategoryModelCalibration, getCategoryPrompt, getDeepworkPrompt, getDelegationHandoff, getExecutionGuidance, getShellSafetyPrompt, getModelCalibrationPrompts, pickDeepworkVariantForAgent, pickModelBaseCalibrationVariant } from "../intent/prompt-loader.ts"
 import { buildSkillCommand, DEFAULT_SKILLS_ROOT, loadSharedSkills, loadV1SkillCommands } from "../intent/skill-loader.ts"
 import { resolveMcpServers } from "../mcp/index.ts"
 import type {
@@ -425,8 +425,7 @@ function deepworkPromptForAgent(
       ? override.requirement.fallbackChain
       : agent.requirement.fallbackChain
   const prefModel = selectedModel ?? chain[0]?.model ?? ""
-  const modelCalibrations = pickModelCalibrationVariants(prefModel)
-    .map((variant) => getDeepworkPrompt(variant))
+  const modelCalibrations = getModelCalibrationPrompts(prefModel)
   const variant = pickDeepworkVariantForAgent({
     agentName: promptName,
     preferenceModel: prefModel,
@@ -443,7 +442,7 @@ function deepworkPromptForAgent(
   ])
 }
 
-const DEEPWORK_MODE_BLOCK = /^<deepwork-mode>\s*([\s\S]*?)\s*<\/deepwork-mode>$/
+const DEEPWORK_MODE_BLOCK = /^((?:<!--[\s\S]*?-->\s*)*)<deepwork-mode>\s*([\s\S]*?)\s*<\/deepwork-mode>$/
 
 function joinPromptLayers(prompts: readonly string[]): string {
   let wrapped = false
@@ -452,7 +451,7 @@ function joinPromptLayers(prompts: readonly string[]): string {
     const trimmed = prompt.trim()
     if (!trimmed) continue
     const match = trimmed.match(DEEPWORK_MODE_BLOCK)
-    const body = (match?.[1] ?? trimmed).trim()
+    const body = (match ? `${match[1]}${match[2]}` : trimmed).trim()
     if (match) wrapped = true
     if (body && !layers.includes(body)) layers.push(body)
   }
@@ -481,8 +480,7 @@ function promptForBuiltinCategory(
   const modelID = selectedModel
   const categoryCalibration = getCategoryModelCalibration(categoryName, modelID).trim()
   const modelBase = pickModelBaseCalibrationVariant(modelID) ?? "default"
-  const modelCalibrations = pickModelCalibrationVariants(modelID)
-    .map((variant) => getDeepworkPrompt(variant).trim())
+  const modelCalibrations = getModelCalibrationPrompts(modelID)
   const calibration = joinPromptLayers([
     getDeepworkPrompt(modelBase).trim(),
     workflow === "codex" ? getDeepworkPrompt("codex").trim() : "",

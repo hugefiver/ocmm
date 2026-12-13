@@ -17,7 +17,7 @@ import {
   pickModelCalibrationVariants,
 } from "./prompt-loader.ts"
 
-const DEEPWORK_VARIANTS = ["default", "gpt", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"] as const
+const DEEPWORK_VARIANTS = ["default", "gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"] as const
 
 function makeTempRoot(workflow: "v1" | "codex"): string {
   const root = mkdtempSync(join(tmpdir(), "ocmm-prompts-"))
@@ -108,6 +108,7 @@ test("loadAllPrompts loads specialized deepwork variants", () => {
     writeFileSync(join(root, "codex", "deepwork", "glm.md"), "glm-content")
     writeFileSync(join(root, "codex", "deepwork", "codex.md"), "codex-content")
     writeFileSync(join(root, "codex", "deepwork", "gpt.md"), "gpt-content")
+    writeFileSync(join(root, "codex", "deepwork", "gpt-6-3-astra.md"), "gpt-6-3-astra-content")
     writeFileSync(join(root, "codex", "deepwork", "claude.md"), "claude-content")
     writeFileSync(join(root, "codex", "deepwork", "grok.md"), "grok-content")
     writeFileSync(join(root, "codex", "deepwork", "deepseek.md"), "deepseek-content")
@@ -118,6 +119,7 @@ test("loadAllPrompts loads specialized deepwork variants", () => {
     assert.equal(getDeepworkPrompt("glm"), "glm-content")
     assert.equal(getDeepworkPrompt("codex"), "codex-content")
     assert.equal(getDeepworkPrompt("gpt"), "gpt-content")
+    assert.equal(getDeepworkPrompt("gpt-6-3-astra"), "gpt-6-3-astra-content")
     assert.equal(getDeepworkPrompt("claude"), "claude-content")
     assert.equal(getDeepworkPrompt("grok"), "grok-content")
     assert.equal(getDeepworkPrompt("deepseek"), "deepseek-content")
@@ -186,6 +188,10 @@ test("base and additive calibrations follow the final model family without chang
   for (const [modelID, base, calibrations] of [
     ["gpt-5.5", "gpt", ["gpt"]],
     ["openai/gpt-6-sol", "gpt", ["gpt"]],
+    ["openai/gpt-6.2-astra", "gpt", ["gpt"]],
+    ["openai/gpt-6.3-astra", "gpt-6-3-astra", ["gpt-6-3-astra"]],
+    ["openai/gpt-6.3-astra-codex", "codex", ["gpt-6-3-astra"]],
+    ["openai/gpt-6.3-sol", "gpt", ["gpt"]],
     ["openai/codex-mini-latest", "codex", ["gpt"]],
     ["google/gemini-3.1-pro", "gemini", []],
     ["zhipu/glm-5.2", "glm", []],

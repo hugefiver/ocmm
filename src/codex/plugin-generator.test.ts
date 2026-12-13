@@ -170,7 +170,7 @@ function writeFixtureFile(root: string, file: string, contents: string | Buffer)
 function makePromptFixture(): string {
   const root = mkdtempSync(join(tmpdir(), "ocmm-codex-prompt-fixture-"))
   const inventory = {
-    deepwork: ["default", "gpt", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"],
+    deepwork: ["default", "gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"],
     agents: ["orchestrator", "reviewer", "planner", "clarifier", "plan-critic"],
     category: ["frontend", "creative", "hard-reasoning", "research", "quick", "coding", "normal-task", "complex", "deep", "documenting", "cross-cutting"],
   }
@@ -437,19 +437,21 @@ test("Codex agents are generated from Deepwork prompts and Codex-compatible fall
 })
 
 test("generated TOML keeps the final model while developer instructions stay model-identity neutral", async (t) => {
-  const forbiddenIdentity = /gpt|claude|grok|deepseek|opus|gemini|kimi|glm|swe[-_ ]?2|fable|argon|k2[-_.]|k3[-_.]|model[-_ ]family/i
+  const forbiddenIdentity = /gpt|claude|grok|deepseek|opus|gemini|kimi|glm|swe[-_ ]?2|fable|argon|k2[-_.]|k3[-_.]|model[-_ ]family|senpi|astra/i
   const defaultAgents = await buildCodexAgents({
     config: { ...defaultConfig(), workflow: "codex" },
     cwd: process.cwd(),
     skillsRoot: join(process.cwd(), "skills"),
   })
   for (const agent of defaultAgents) {
-    assert.doesNotMatch(agent.developerInstructions, forbiddenIdentity, agent.sourceName)
+    const visibleInstructions = agent.developerInstructions.replace(/<!--[\s\S]*?-->/g, "")
+    assert.doesNotMatch(visibleInstructions, forbiddenIdentity, agent.sourceName)
     assert.equal(countOccurrences(agent.developerInstructions, "<outcome-execution-calibration>"), 1, agent.sourceName)
   }
 
   for (const [model, expectedTags, variant] of [
     ["openai/gpt-6.2-astra", ["outcome-execution-calibration"], "gpt"],
+    ["openai/gpt-6.3-astra", ["intent-and-delivery-calibration"], "gpt-6-3-astra"],
     ["openai/gpt-6.2-sol", ["outcome-execution-calibration"], "gpt"],
     ["github-copilot/gemini-4-argon", ["precision-execution-calibration", "evidence-reliability-calibration"], "gemini-4"],
     ["github-copilot/gemini-5.1-pro", ["precision-execution-calibration", "evidence-reliability-calibration"], "gemini-4"],
@@ -492,13 +494,14 @@ test("generated TOML keeps the final model while developer instructions stay mod
       )
       const instructions = String(parsed.developer_instructions)
       assert.equal(parsed.model, model.slice(model.indexOf("/") + 1), sourceName)
-      assert.doesNotMatch(instructions, forbiddenIdentity, sourceName)
-      for (const tag of ["precision-execution-calibration", "evidence-reliability-calibration", "scope-and-delivery-calibration", "reasoning-economy-calibration", "outcome-execution-calibration", "execution-and-delivery-calibration"]) {
+      const visibleInstructions = instructions.replace(/<!--[\s\S]*?-->/g, "")
+      assert.doesNotMatch(visibleInstructions, forbiddenIdentity, sourceName)
+      for (const tag of ["precision-execution-calibration", "evidence-reliability-calibration", "scope-and-delivery-calibration", "reasoning-economy-calibration", "outcome-execution-calibration", "intent-and-delivery-calibration", "execution-and-delivery-calibration"]) {
         const selected = (expectedTags as readonly string[]).includes(tag)
         const expected = selected ? 1 : 0
         assert.equal(countOccurrences(instructions, `<${tag}>`), expected, `${model}/${sourceName}/${tag}`)
       }
-      if (variant === "kimi-k3-1") {
+      if (variant === "kimi-k3-1" || variant === "gpt-6-3-astra") {
         const sourceNotice = getDeepworkPrompt(variant).match(/^<!--[\s\S]*?-->/)?.[0]
         assert.ok(sourceNotice)
         assert.ok(normalizeLf(instructions).includes(normalizeLf(sourceNotice)), `${sourceName}: source license notice transported`)
@@ -645,6 +648,7 @@ test("Codex non-default final models select only their matching calibration", as
     ["github-copilot/kimi-k3.1", ["default", "kimi-k3-1"]],
     ["github-copilot/k3p1-gpt-6", ["default", "kimi-k3-1"]],
     ["github-copilot/gpt-6-kimi-k3.1", ["gpt"]],
+    ["github-copilot/gpt-6.3-astra", ["gpt-6-3-astra"]],
     ["github-copilot/swe-2-high", ["default", "swe-2"]],
     ["github-copilot/swe-1-swe-20", ["default"]]
   ] as const) {
@@ -671,7 +675,7 @@ test("Codex non-default final models select only their matching calibration", as
       assert.equal(agent.model, model.slice(model.indexOf("/") + 1), `${model}/${name}: final model`)
       const prompt = extractOriginalDeepworkPrompt(agent.developerInstructions)
       assert.equal(countOccurrences(prompt, adapter), 1, `${model}/${name}: adapter`)
-      for (const layer of ["default", "gpt", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "kimi", "kimi-k3-1", "swe-2"] as const) {
+      for (const layer of ["default", "gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "kimi", "kimi-k3-1", "swe-2"] as const) {
         const expected = (expectedLayers as readonly string[]).includes(layer) ? 1 : 0
         assert.equal(countOccurrences(prompt, getDeepworkPrompt(layer).trim()), expected, `${model}/${name}: exclusive ${layer}`)
       }
@@ -794,7 +798,7 @@ test("Codex subscription defaults cover every always-on role without activating 
   )
 })
 
-test("Codex explicit model chains and Sol and Luna low effort are preserved", async () => {
+test("Codex explicit model chains and Sol, Luna, and Astra low effort are preserved", async () => {
   const agents = await buildCodexAgents({
     config: {
       ...defaultConfig(),
@@ -817,6 +821,9 @@ test("Codex explicit model chains and Sol and Luna low effort are preserved", as
         "normal-task": { requirement: { fallbackChain: [
           { providers: ["apai"], model: "gpt-6.1-sol", reasoningEffort: "minimal" },
         ] } },
+        research: { requirement: { fallbackChain: [
+          { providers: ["apai"], model: "gpt-6.3-astra", reasoningEffort: "minimal" },
+        ] } },
       },
     },
     cwd: process.cwd(),
@@ -838,6 +845,7 @@ test("Codex explicit model chains and Sol and Luna low effort are preserved", as
     ["documenting", "gpt-6.1-sol", "medium"],
     ["coding", "gpt-5.5", "xhigh"],
     ["normal-task", "gpt-6.1-sol", "low"],
+    ["research", "gpt-6.3-astra", "low"],
   ]) {
     assert.deepEqual([bySource.get(role!)?.model, bySource.get(role!)?.reasoningEffort], [model, effort], role)
   }

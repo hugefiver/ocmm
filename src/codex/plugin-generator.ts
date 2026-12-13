@@ -14,7 +14,7 @@ import { basename, dirname, extname, join, relative, resolve, sep } from "node:p
 import { type OcmmConfig } from "../config/schema.ts"
 import { loadConfig, type ConfigHost } from "../config/load.ts"
 import { createConfigHandler } from "../hooks/config.ts"
-import { classifyModelFamily, isGpt61OrLaterSolModel, isGpt6LunaModel, supportsNativeGptMaxReasoning } from "../intent/model-family.ts"
+import { classifyModelFamily, isGpt61OrLaterSolModel, isGpt6AstraModel, isGpt6LunaModel, supportsNativeGptMaxReasoning } from "../intent/model-family.ts"
 import { getDelegationHandoff, loadAllPrompts } from "../intent/prompt-loader.ts"
 import { DEFAULT_SKILLS_ROOT, loadSharedSkills, loadV1SkillBriefs, V1_SKILL_DIRS } from "../intent/skill-loader.ts"
 import { LOGICAL_TIER_ORDER } from "../logical-tiers/names.ts"
@@ -860,7 +860,9 @@ function codexReasoningEffort(args: {
   const direct = args.entry?.reasoningEffort
   // New Luna assignments keep the table/config's low/medium rung without
   // weakening the older GPT floor or the review floors applied below.
-  const effort = direct === "minimal" && isGpt61OrLaterSolModel(args.model) ? "low" : direct ?? (args.variant
+  const effort = direct === "minimal" && (isGpt61OrLaterSolModel(args.model) || isGpt6AstraModel(args.model))
+    ? "low"
+    : direct ?? (args.variant
     ? translateVariant("codex", args.variant, {
       modelID: args.model,
       respectExplicit: isGpt6LunaModel(args.model) && (args.variant === "low" || args.variant === "medium"),

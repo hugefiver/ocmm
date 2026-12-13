@@ -258,10 +258,18 @@ export function supportsNativeGptMaxReasoning(modelID: string): boolean {
   return (version[0] === 5 && version[1] >= 6) || version[0] >= 6
 }
 
-/** Exact GPT-6 Astra family, including provider prefixes and suffixed aliases such as -fast. */
+/** GPT-6+ Astra family, including provider prefixes and suffixed aliases such as -fast. */
 export function isGpt6AstraModel(modelID: string): boolean {
   const model = recognizeModelName(modelID)
-  return model?.lane === "astra" && model.versionParts === 1 && model.version?.[0] === 6
+  return model?.lane === "astra" && model.version !== null && model.version[0] >= 6
+}
+
+/** Select the 6.3+ Astra prompt calibration without changing effort-family routing. */
+export function isGpt63OrLaterAstraPromptModel(modelID: string): boolean {
+  const model = recognizeModelName(modelID, true)
+  const version = model?.version
+  return model?.kind === "gpt" && model.lane === "astra" && version != null
+    && (version[0] > 6 || (version[0] === 6 && version[1] >= 3))
 }
 
 /** Exact GPT-6 Luna family, including provider prefixes and suffixed aliases such as -fast. */

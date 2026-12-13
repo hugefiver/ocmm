@@ -2646,7 +2646,7 @@ impl LspSession {
         let mut params = json!({
             "processId": std::process::id(),
             "rootUri": root_uri,
-            "workspaceFolders": [{ "uri": root_uri, "name": self.root.file_name().and_then(|s| s.to_str()).unwrap_or("workspace") }],
+            "workspaceFolders": workspace_folders(&self.root),
             "capabilities": {
                 "textDocument": {
                     "definition": { "linkSupport": true },
@@ -2824,7 +2824,8 @@ impl LspSession {
             let id = message.get("id").cloned().unwrap_or(Value::Null);
             let method = message.get("method").and_then(Value::as_str).unwrap_or("");
             let result = match method {
-                "workspace/configuration" => json!([]),
+                "workspace/configuration" => workspace_configuration_result(message),
+                "workspace/workspaceFolders" => workspace_folders(&self.root),
                 "client/registerCapability" | "window/workDoneProgress/create" => Value::Null,
                 _ => Value::Null,
             };
@@ -2849,6 +2850,22 @@ impl Drop for LspSession {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+fn workspace_configuration_result(message: &Value) -> Value {
+    let count = message
+        .get("params")
+        .and_then(|params| params.get("items"))
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    Value::Array(vec![Value::Null; count])
+}
+
+fn workspace_folders(root: &Path) -> Value {
+    json!([{
+        "uri": path_to_uri(root),
+        "name": root.file_name().and_then(|name| name.to_str()).unwrap_or("workspace")
+    }])
 }
 
 fn try_parse_lsp_message(buffer: &mut Vec<u8>) -> Result<Option<Value>> {
@@ -3317,6 +3334,41 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(names, ["subject.rs"]);
         fs::remove_dir_all(root).expect("remove formatting test directory");
+    }
+
+    #[test]
+    fn workspace_configuration_returns_one_null_per_requested_item() {
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 41,
+            "method": "workspace/configuration",
+            "params": { "items": [{ "section": "editor" }, { "section": "files" }] }
+        });
+        assert_eq!(
+            workspace_configuration_result(&request),
+            json!([Value::Null, Value::Null])
+        );
+        for params in [
+            Value::Null,
+            json!({}),
+            json!({ "items": null }),
+            json!({ "items": {} }),
+        ] {
+            assert_eq!(
+                workspace_configuration_result(&json!({ "params": params })),
+                json!([])
+            );
+        }
+    }
+
+    #[test]
+    fn workspace_folders_returns_the_current_root() {
+        let root = env::temp_dir().join("workspace");
+        let result = workspace_folders(&root);
+        let folders = result.as_array().expect("workspace folder array");
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0]["uri"], path_to_uri(&root));
+        assert_eq!(folders[0]["name"], "workspace");
     }
 
     #[test]

@@ -152,6 +152,9 @@ test("classifyError matches a representative of each bounded default retry patte
     "exhausted available quota",
     "exhausted your capacity",
     "all credentials for model are unavailable",
+    "failed to authenticate",
+    "authentication failed",
+    "oauth session expired",
     "service is cool down before retry",
     "model alpha is not supported",
     "service unavailable",
@@ -183,6 +186,7 @@ test("classifyError rejects unbounded or non-transient default messages", () => 
     "input exceeds the context window; reduce it and try again",
     "supported-model documentation",
     "invalid request payload; correct it and try again",
+    "401 Unauthorized",
   ]) {
     assert.equal(classifyError(message, cfg).retryable, false, message)
   }
