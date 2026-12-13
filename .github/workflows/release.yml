@@ -152,7 +152,7 @@ jobs:
             rust_target: x86_64-apple-darwin
             artifact: ocmm-lsp-x86_64-apple-darwin
             source: target/x86_64-apple-darwin/release/ocmm-lsp
-          - os: macos-14
+          - os: macos-15
             platform: darwin-arm64
             rust_target: aarch64-apple-darwin
             artifact: ocmm-lsp-aarch64-apple-darwin
