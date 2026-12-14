@@ -39,15 +39,8 @@ const CODEX_RUNTIME_DIRS = [
   join("dist", "shared"),
   join("dist", "bin"),
 ]
-const CODEX_RUNTIME_NPMIGNORE_SIGNATURE = [
-  ".gitignore",
-  "pyrightconfig.json",
-  "scripts/tests",
-  "*.py[cod]",
-] as const
 const CODEX_RUNTIME_CACHE_DIRS = new Set(["__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache"])
 const CODEX_SKILL_TEXT_EXTENSIONS = new Set([".json", ".md", ".mjs", ".ps1", ".py", ".sh", ".txt", ".yaml", ".yml"])
-const CODEX_SKILL_TEXT_FILENAMES = new Set([".gitignore", ".npmignore", "LICENSE", "SOURCE"])
 
 const CODEX_COMPATIBLE_PROVIDERS = new Set([
   "openai",
@@ -898,13 +891,12 @@ function formatFallbackEntry(entry: FallbackEntry): string {
 function copySkillDirectory(source: string, target: string): void {
   requireRealSkillSourceDirectory(source)
   rmSync(target, { recursive: true, force: true })
-  const applyRuntimeFilter = hasCodexRuntimeFilterSignature(source)
   cpSync(source, target, {
     recursive: true,
     filter: (path) => {
       const stats = lstatSync(path)
       if (stats.isSymbolicLink()) return false
-      return !applyRuntimeFilter || !isCodexRuntimeExcludedPath(source, path)
+      return !isCodexRuntimeExcludedPath(source, path)
     },
   })
   normalizeCopiedSkillText(target)
@@ -928,39 +920,13 @@ function requireRealSkillSourceDirectory(source: string): void {
 export function normalizeCopiedSkillText(root: string): void {
   for (const path of listRegularFiles(root)) {
     const filename = basename(path)
-    if (!CODEX_SKILL_TEXT_FILENAMES.has(filename) && !CODEX_SKILL_TEXT_EXTENSIONS.has(extname(filename).toLowerCase())) {
+    if (!CODEX_SKILL_TEXT_EXTENSIONS.has(extname(filename).toLowerCase())) {
       continue
     }
     const original = readFileSync(path, "utf8")
     const normalized = original.replace(/\r\n?/g, "\n")
     if (normalized !== original) writeFileSync(path, normalized, "utf8")
   }
-}
-
-function hasCodexRuntimeFilterSignature(skillDir: string): boolean {
-  const npmignorePath = join(skillDir, ".npmignore")
-
-  let text: string
-  try {
-    const stats = lstatSync(npmignorePath)
-    if (stats.isSymbolicLink() || !stats.isFile()) return false
-    text = readFileSync(npmignorePath, "utf8")
-  } catch {
-    return false
-  }
-  const rules = new Set(
-    text
-      .split(/\r?\n/)
-      .map(normalizeNpmIgnoreRule)
-      .filter((rule): rule is string => rule !== ""),
-  )
-  return CODEX_RUNTIME_NPMIGNORE_SIGNATURE.every((marker) => rules.has(marker))
-}
-
-function normalizeNpmIgnoreRule(line: string): string {
-  const normalized = line.trim().replaceAll("\\", "/")
-  if (!normalized || normalized.startsWith("#")) return ""
-  return normalized.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "")
 }
 
 function isCodexRuntimeExcludedPath(skillDir: string, path: string): boolean {
@@ -970,8 +936,6 @@ function isCodexRuntimeExcludedPath(skillDir: string, path: string): boolean {
   const normalizedPath = relativePath.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "")
   const parts = normalizedPath.split("/")
   if (parts.some((part) => CODEX_RUNTIME_CACHE_DIRS.has(part))) return true
-  if ([".gitignore", ".npmignore", "pyrightconfig.json"].includes(normalizedPath)) return true
-  if (normalizedPath === "scripts/tests" || normalizedPath.startsWith("scripts/tests/")) return true
   return normalizedPath.endsWith(".pyc") || normalizedPath.endsWith(".pyo") || normalizedPath.endsWith(".pyd")
 }
 

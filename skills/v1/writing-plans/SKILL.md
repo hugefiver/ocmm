@@ -3,11 +3,6 @@ name: writing-plans
 description: Use to plan a software change before implementing complex product behavior, or when the user requests an implementation plan or a concrete engineering risk requires one.
 ---
 
-<!-- Local fork of obra/superpowers/writing-plans v7.0.1.
-     Outcome-oriented final product plans; temporary coordination for other work.
-     Complex implementation receives orchestrator-owned blocker-focused criticism.
-     Source and maintenance contract: docs/v1-maintenance.md. -->
-
 # Writing Plans
 
 ## Overview

@@ -3,11 +3,6 @@ name: deepwork-brainstorming
 description: "Use before implementing a software change when an unresolved requirement or design choice materially affects the implementation."
 ---
 
-<!-- Local fork of obra/superpowers/brainstorming v7.0.1.
-     On-demand final-state policy and proportional discovery.
-     Authorized work follows applicable planning without redundant design approval.
-     Source and maintenance contract: docs/v1-maintenance.md. -->
-
 # Brainstorming Outcomes Into Designs
 
 Use discovery and design to remove material uncertainty before implementation. The objective is a shared understanding of the goal, constraints, acceptance criteria, interfaces, risks, and ideal end state, not completion of a prescribed ceremony.

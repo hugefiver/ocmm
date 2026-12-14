@@ -69,7 +69,7 @@ let avoidAiSlopPrompt = ""
 
 function loadFile(absPath: string): string | null {
   try {
-    return readFileSync(absPath, "utf8")
+    return readFileSync(absPath, "utf8").replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/, "")
   } catch {
     return null
   }

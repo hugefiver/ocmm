@@ -3,11 +3,6 @@ name: deepwork-requesting-code-review
 description: Use to request independent code review of an implemented software change when review is required or a concrete implementation risk warrants it.
 ---
 
-<!-- Local fork of obra/superpowers/requesting-code-review v7.0.1.
-     Risk/evidence-driven implementation review of current changes and contracts.
-     Reviewers don't spawn additional review seats.
-     Source and maintenance contract: docs/v1-maintenance.md. -->
-
 # Requesting Code Review
 
 Request independent code review when it provides useful evidence about an implemented change. Give the reviewer the current work product, requirements, constraints, and evidence, not a decision history or session transcript.

@@ -442,7 +442,7 @@ function deepworkPromptForAgent(
   ])
 }
 
-const DEEPWORK_MODE_BLOCK = /^((?:<!--[\s\S]*?-->\s*)*)<deepwork-mode>\s*([\s\S]*?)\s*<\/deepwork-mode>$/
+const DEEPWORK_MODE_BLOCK = /^(?:<!--[\s\S]*?-->\s*)*<deepwork-mode>\s*([\s\S]*?)\s*<\/deepwork-mode>$/
 
 function joinPromptLayers(prompts: readonly string[]): string {
   let wrapped = false
@@ -451,7 +451,7 @@ function joinPromptLayers(prompts: readonly string[]): string {
     const trimmed = prompt.trim()
     if (!trimmed) continue
     const match = trimmed.match(DEEPWORK_MODE_BLOCK)
-    const body = (match ? `${match[1]}${match[2]}` : trimmed).trim()
+    const body = (match ? match[1] : trimmed).trim()
     if (match) wrapped = true
     if (body && !layers.includes(body)) layers.push(body)
   }

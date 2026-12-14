@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
@@ -142,6 +142,12 @@ test("loadV1SkillCommands wraps v1 skills and applies disable filters", () => {
     assert.ok(commands.every((command) => command.description.startsWith("(ocmm deepwork - Skill)")))
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+
+  assert.equal(existsSync(join(process.cwd(), "THIRD_PARTY_NOTICES.md")), true, "centralized third-party notices exist at repository root")
+  for (const command of loadV1SkillCommands()) {
+    assert.doesNotMatch(command.template, /<!--[\s\S]*?(?:obra\/superpowers|Local fork)[\s\S]*?-->/i, `${command.name}: no HTML attribution comment`)
+    assert.equal(existsSync(join(process.cwd(), "skills", "v1", command.name, "LICENSE")), false, `${command.name}: omits scattered LICENSE file`)
   }
 })
 

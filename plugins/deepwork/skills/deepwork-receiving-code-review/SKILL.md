@@ -3,10 +3,6 @@ name: deepwork-receiving-code-review
 description: Use when evaluating code review findings about an implemented software change, before deciding which corrections to make.
 ---
 
-<!-- Local fork of obra/superpowers/receiving-code-review v6.2.0.
-     Evidence-based technical evaluation and affected-input follow-up review.
-     Source and maintenance contract: docs/v1-maintenance.md. -->
-
 # Code Review Reception
 
 ## Overview

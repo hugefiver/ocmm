@@ -21,6 +21,7 @@ const PACKAGE_ROOT_ENTRIES = [
   "LICENSE",
   "LICENSE.zh.md",
   "LICENSE.bilingual.md",
+  "THIRD_PARTY_NOTICES.md",
   "package.json",
 ] as const
 
@@ -33,6 +34,7 @@ const CODEX_GITHUB_ENTRIES = [
   "LICENSE",
   "LICENSE.zh.md",
   "LICENSE.bilingual.md",
+  "THIRD_PARTY_NOTICES.md",
   "package.json",
 ] as const
 

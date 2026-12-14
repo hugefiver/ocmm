@@ -1,6 +1,6 @@
 {
   "name": "ocmm",
-  "version": "0.6.40",
+  "version": "0.6.41",
   "description": "OpenCode Multi-Model Auto-Router plugin (ocmm). Per-agent model selection, variant -> param translation, intent-keyword mode injection.",
   "type": "module",
   "main": "./dist/index.js",
@@ -28,7 +28,8 @@
     "plugins",
     "prompts",
     "skills",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "build": "pnpm run build:ts && pnpm run build:lsp",

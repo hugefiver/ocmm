@@ -123,19 +123,10 @@ function listRelativeFiles(root: string): string[] {
   return visit(root).sort()
 }
 
-const RUNTIME_FILTER_MARKERS = [
-  ".gitignore",
-  "pyrightconfig.json",
-  "scripts/tests/",
-  "*.py[cod]",
-] as const
 const SKILL_TEXT_EXTENSIONS = new Set([".json", ".md", ".mjs", ".ps1", ".py", ".sh", ".txt", ".yaml", ".yml"])
-const SKILL_TEXT_FILENAMES = new Set([".gitignore", ".npmignore", "LICENSE", "SOURCE"])
 
 const CODING_AGENT_SESSIONS_RUNTIME_FILES = [
   "SKILL.md",
-  "LICENSE-UPSTREAM.md",
-  "NOTICE.md",
   "agents/openai.yaml",
   "references/all-platforms.md",
   "references/claude.md",
@@ -187,20 +178,12 @@ function makePromptFixture(): string {
   return root
 }
 
-function writeRuntimeFilterFixture(
-  root: string,
-  name: string,
-  npmignore?: readonly string[],
-): string {
+function writeRuntimeCacheFixture(root: string, name: string): string {
   const skillDir = join(root, name)
   writeFixtureFile(skillDir, "SKILL.md", `---\nname: ${name}\ndescription: Runtime filtering fixture\n---\n# ${name}\n`)
-  if (npmignore) writeFixtureFile(skillDir, ".npmignore", `${npmignore.join("\n")}\n`)
   for (const [file, contents] of [
-    [".gitignore", "source-gitignore\n"],
-    ["pyrightconfig.json", "{\"typeCheckingMode\":\"strict\"}\n"],
     ["keep.txt", "runtime-keep\n"],
     ["scripts/runtime.py", "runtime = True\n"],
-    ["scripts/tests/test_dev.py", "test = True\n"],
     ["nested/__pycache__/module.pyc", "bytecode\n"],
     [".mypy_cache/cache.json", "mypy\n"],
     [".pytest_cache/cache.json", "pytest\n"],
@@ -232,24 +215,10 @@ async function generateFixtureSkill(sourceRoot: string, outputRoot: string, name
 
 function expectedCopiedSkillBytes(file: string, source: Buffer): Buffer {
   const filename = basename(file)
-  if (!SKILL_TEXT_FILENAMES.has(filename) && !SKILL_TEXT_EXTENSIONS.has(extname(filename).toLowerCase())) {
+  if (!SKILL_TEXT_EXTENSIONS.has(extname(filename).toLowerCase())) {
     return source
   }
   return Buffer.from(source.toString("utf8").replace(/\r\n?/g, "\n"))
-}
-
-function assertFullSkillCopyExceptRouter(label: string, sourceRoot: string, generatedRoot: string): void {
-  const sourceFiles = listRelativeFiles(sourceRoot)
-  assert.deepEqual(listRelativeFiles(generatedRoot), sourceFiles, `${label} inventory`)
-  for (const file of sourceFiles) {
-    const source = readFileSync(join(sourceRoot, file))
-    const generated = readFileSync(join(generatedRoot, file))
-    if (file === "SKILL.md") {
-      assert.ok(generated.toString("utf8").startsWith(expectedCopiedSkillBytes(file, source).toString("utf8").trimEnd()), `${label} router body`)
-    } else {
-      assert.deepEqual(generated, expectedCopiedSkillBytes(file, source), `${label}/${file} generated copy`)
-    }
-  }
 }
 
 function assertGeneratedSharedSkillTree(
@@ -438,14 +407,18 @@ test("Codex agents are generated from Deepwork prompts and Codex-compatible fall
 
 test("generated TOML keeps the final model while developer instructions stay model-identity neutral", async (t) => {
   const forbiddenIdentity = /gpt|claude|grok|deepseek|opus|gemini|kimi|glm|swe[-_ ]?2|fable|argon|k2[-_.]|k3[-_.]|model[-_ ]family|senpi|astra/i
+  const forbiddenNotice = /<!--|MIT License|Copyright \(c\)/i
   const defaultAgents = await buildCodexAgents({
     config: { ...defaultConfig(), workflow: "codex" },
     cwd: process.cwd(),
     skillsRoot: join(process.cwd(), "skills"),
   })
   for (const agent of defaultAgents) {
-    const visibleInstructions = agent.developerInstructions.replace(/<!--[\s\S]*?-->/g, "")
-    assert.doesNotMatch(visibleInstructions, forbiddenIdentity, agent.sourceName)
+    assert.doesNotMatch(agent.developerInstructions, forbiddenIdentity, agent.sourceName)
+    assert.doesNotMatch(agent.developerInstructions, forbiddenNotice, agent.sourceName)
+    if (agent.sourceName !== "orchestrator") {
+      assert.doesNotMatch(agent.developerInstructions, /[\u4e00-\u9fff]/, agent.sourceName)
+    }
     assert.equal(countOccurrences(agent.developerInstructions, "<outcome-execution-calibration>"), 1, agent.sourceName)
   }
 
@@ -494,17 +467,18 @@ test("generated TOML keeps the final model while developer instructions stay mod
       )
       const instructions = String(parsed.developer_instructions)
       assert.equal(parsed.model, model.slice(model.indexOf("/") + 1), sourceName)
-      const visibleInstructions = instructions.replace(/<!--[\s\S]*?-->/g, "")
-      assert.doesNotMatch(visibleInstructions, forbiddenIdentity, sourceName)
+      assert.doesNotMatch(instructions, forbiddenIdentity, sourceName)
+      assert.doesNotMatch(instructions, forbiddenNotice, sourceName)
+      const calibrationBlock = /<workflow-model-calibration>[\s\S]*?<\/workflow-model-calibration>/.exec(instructions)?.[0] ?? ""
+      assert.doesNotMatch(calibrationBlock, /[\u4e00-\u9fff]/, `${sourceName}: calibration excludes inline CJK prose`)
       for (const tag of ["precision-execution-calibration", "evidence-reliability-calibration", "scope-and-delivery-calibration", "reasoning-economy-calibration", "outcome-execution-calibration", "intent-and-delivery-calibration", "execution-and-delivery-calibration"]) {
         const selected = (expectedTags as readonly string[]).includes(tag)
         const expected = selected ? 1 : 0
         assert.equal(countOccurrences(instructions, `<${tag}>`), expected, `${model}/${sourceName}/${tag}`)
       }
       if (variant === "kimi-k3-1" || variant === "gpt-6-3-astra") {
-        const sourceNotice = getDeepworkPrompt(variant).match(/^<!--[\s\S]*?-->/)?.[0]
-        assert.ok(sourceNotice)
-        assert.ok(normalizeLf(instructions).includes(normalizeLf(sourceNotice)), `${sourceName}: source license notice transported`)
+        const rawSource = readFileSync(join(process.cwd(), "prompts", "codex", "deepwork", `${variant}.md`), "utf8")
+        assert.doesNotMatch(rawSource, /<!--|MIT License|Copyright \(c\)/i, `${variant}: source file has no inline license header`)
       }
       assert.equal(countOccurrences(instructions, "<deepwork-mode>"), 1, sourceName)
       assert.equal(countOccurrences(instructions, "DEEPWORK MODE ENABLED!"), 1, sourceName)
@@ -1512,47 +1486,18 @@ test("generateCodexPlugin writes a self-contained bundle", async () => {
   }
 })
 
-test("Codex runtime filtering activates only for a complete .npmignore marker signature", async () => {
+test("Codex skill copying excludes Python cache directories and bytecode unconditionally", async () => {
   const sourceRoot = mkdtempSync(join(tmpdir(), "ocmm-codex-runtime-filter-source-"))
   const outputRoot = mkdtempSync(join(tmpdir(), "ocmm-codex-runtime-filter-output-"))
   try {
-    const completeName = "runtime-filter-complete"
-    writeRuntimeFilterFixture(sourceRoot, completeName, [
-      "# comments and whitespace must not affect signature detection",
-      "",
-      " .gitignore \r",
-      "./pyrightconfig.json ",
-      ".\\scripts\\tests\\",
-      " *.py[cod]",
-    ])
-    const completeGenerated = await generateFixtureSkill(sourceRoot, outputRoot, completeName)
+    const skillName = "runtime-cache-filter"
+    writeRuntimeCacheFixture(sourceRoot, skillName)
+    const generated = await generateFixtureSkill(sourceRoot, outputRoot, skillName)
     assert.deepEqual(
-      listRelativeFiles(completeGenerated),
+      listRelativeFiles(generated),
       ["SKILL.md", "keep.txt", "scripts/runtime.py"],
-      "complete signature keeps only runtime files",
+      "cache directories and bytecode files are excluded without relying on .npmignore",
     )
-
-    for (const missingMarker of RUNTIME_FILTER_MARKERS) {
-      const name = `runtime-filter-without-${RUNTIME_FILTER_MARKERS.indexOf(missingMarker)}`
-      const source = writeRuntimeFilterFixture(
-        sourceRoot,
-        name,
-        RUNTIME_FILTER_MARKERS.filter((marker) => marker !== missingMarker),
-      )
-      const generated = await generateFixtureSkill(sourceRoot, outputRoot, name)
-      assertFullSkillCopyExceptRouter(`missing ${missingMarker}`, source, generated)
-      assert.deepEqual(
-        readFileSync(join(generated, ".npmignore")),
-        readFileSync(join(source, ".npmignore")),
-        `missing ${missingMarker} preserves .npmignore`,
-      )
-    }
-
-    const unmarkedName = "runtime-filter-unmarked"
-    const unmarkedSource = writeRuntimeFilterFixture(sourceRoot, unmarkedName)
-    const unmarkedGenerated = await generateFixtureSkill(sourceRoot, outputRoot, unmarkedName)
-    assertFullSkillCopyExceptRouter("unmarked skill", unmarkedSource, unmarkedGenerated)
-    assert.equal(existsSync(join(unmarkedGenerated, ".npmignore")), false, "unmarked skill has no generated .npmignore")
   } finally {
     rmSync(sourceRoot, { recursive: true, force: true })
     rmSync(outputRoot, { recursive: true, force: true })
@@ -1733,7 +1678,7 @@ test("Codex generated debugging, frontend, ast-grep, and publish skill trees del
     })
 
     for (const [name, requiredFile] of [
-      ["ast-grep", "tests/smoke.ps1"],
+      ["ast-grep", "scripts/ast_grep_helper.py"],
       ["debugging", "references/scripts/dap.mjs"],
       ["frontend", "references/perfection/state-and-flow.md"],
       ["publish", "SKILL.md"],
@@ -1803,7 +1748,7 @@ test("generated Codex bundle delivers configured agent fields and discoverable s
   }
 })
 
-test("Codex generator packages avoid-ai-slop with its license and gates the shared agent brief with skill selection", async () => {
+test("Codex generator packages avoid-ai-slop cleanly and gates the shared agent brief with skill selection", async () => {
   const root = mkdtempSync(join(tmpdir(), "ocmm-codex-avoid-ai-slop-"))
   const promptsRoot = makePromptFixture()
   const marker = "[fixture:avoid-ai-slop-brief]"
@@ -1834,9 +1779,7 @@ test("Codex generator packages avoid-ai-slop with its license and gates the shar
         const command = buildSkillCommand(skill)
         assert.ok(command?.template.trim())
         assert.equal(command.name, "avoid-ai-slop")
-        const license = join(skill.path, "LICENSE")
-        assert.equal(lstatSync(license).isFile(), true)
-        assert.ok(readFileSync(license, "utf8").trim().length > 0)
+        assert.equal(existsSync(join(skill.path, "LICENSE")), false, "skill directory omits scattered LICENSE file")
       }
       const files = readdirSync(join(result.pluginRoot, "agents")).filter((name) => name.endsWith(".toml"))
       assert.equal(files.length, result.agentCount)

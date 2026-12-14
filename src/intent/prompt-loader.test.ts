@@ -33,7 +33,7 @@ const WORKFLOWS = ["v1", "codex"] as const
 test("loadAllPrompts loads files from the workflow subdir", () => {
   const root = makeTempRoot("codex")
   try {
-    writeFileSync(join(root, "codex", "deepwork", "default.md"), "default-content")
+    writeFileSync(join(root, "codex", "deepwork", "default.md"), "<!-- MIT License\nCopyright (c) Example -->\n\ndefault-content")
     writeFileSync(join(root, "codex", "category", "frontend.md"), "frontend-content")
     loadAllPrompts(root, "codex")
     assert.equal(getDeepworkPrompt("default"), "default-content")

@@ -13,8 +13,6 @@ function writeJson(path: string, value: unknown): void {
 
 const CODING_AGENT_RUNTIME_FILES = [
   "SKILL.md",
-  "LICENSE-UPSTREAM.md",
-  "NOTICE.md",
   "agents/openai.yaml",
   "references/all-platforms.md",
   "references/claude.md",
@@ -146,14 +144,18 @@ test("normalizeOcmmPackage stages the deepwork Codex bundle and omits npm binari
       type: "module",
     })
     writeFileSync(join(root, "plugins", "deepwork", "dist", "bin", "ocmm-lsp-test"), "binary\n")
+    writeFileSync(join(root, "THIRD_PARTY_NOTICES.md"), "# Third-Party Notices\n")
 
     const result = normalizeOcmmPackage({ root, outputRoot: "out" })
 
     assert.equal(existsSync(join(result.githubPackageDir, "dist", "bin", "ocmm-lsp-test")), true)
     assert.equal(existsSync(join(result.githubPackageDir, ".codex", "agents", "dw-plan-critic.toml")), true)
+    assert.equal(existsSync(join(result.githubPackageDir, "THIRD_PARTY_NOTICES.md")), true)
     assert.equal(existsSync(join(result.codexPackageDir, "plugins", "deepwork", "dist", "bin", "ocmm-lsp-test")), true)
     assert.equal(existsSync(join(result.codexPackageDir, ".codex", "agents", "dw-plan-critic.toml")), true)
+    assert.equal(existsSync(join(result.codexPackageDir, "THIRD_PARTY_NOTICES.md")), true)
     assert.equal(existsSync(join(result.codexPackageDir, "plugins", "ocmm")), false)
+    assert.equal(existsSync(join(result.npmPackageDir, "THIRD_PARTY_NOTICES.md")), true)
     assert.equal(existsSync(join(result.npmPackageDir, "dist", "bin")), false)
     assert.equal(existsSync(join(result.npmPackageDir, "plugins", "deepwork", "dist", "bin")), false)
   } finally {
@@ -180,7 +182,7 @@ test("npm pack dry-run emits exact canonical coding-agent session inventories", 
       const inventory = inventoryUnderPrefix(files, prefix)
       assert.deepEqual(inventory, expected, `${prefix} exact runtime inventory`)
       assertNoDevelopmentFiles(files, prefix)
-      for (const required of ["LICENSE-UPSTREAM.md", "NOTICE.md", "scripts/find-agent-sessions.py", "scripts/agent_sessions/cli.py"] as readonly string[]) {
+      for (const required of ["scripts/find-agent-sessions.py", "scripts/agent_sessions/cli.py"] as readonly string[]) {
         assert.ok((inventory as readonly string[]).includes(required), `${prefix} must include ${required}`)
       }
     }

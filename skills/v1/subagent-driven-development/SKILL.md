@@ -3,11 +3,6 @@ name: subagent-driven-development
 description: Use when delegating independent tasks from an approved software implementation plan to workers in the current session.
 ---
 
-<!-- Local fork of obra/superpowers/subagent-driven-development v7.0.1.
-     Optional delegation after applicable planning; current outcomes and evidence.
-     Worker permissions, ownership, and host continuation remain bounded.
-     Source and maintenance contract: docs/v1-maintenance.md. -->
-
 # Subagent-Driven Development
 
 Use focused workers when delegation materially improves implementation of an approved plan. Coordinate toward the plan's goal and ideal end state, not toward ceremonial completion of every originally imagined step.
