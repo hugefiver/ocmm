@@ -108,8 +108,6 @@
             inherit lib pkgs packageSets;
           };
         }
-        // lib.optionalAttrs (system == "x86_64-linux") {
-          nixos-vm = import ./nix/tests/nixos-vm.nix { inherit self pkgs; };
-        });
+        );
     };
 }

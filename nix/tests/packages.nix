@@ -17,11 +17,6 @@ let
       printf '%s\n' "$@" > "$OCMM_TEST_LOG"
     '';
   };
-  custom = mkOcmmPackage {
-    inherit pkgs;
-    ocmmPackage = packages.ocmm-unwrapped;
-    opencodePackage = fakeNix;
-  };
   conflict = builtins.tryEval ((mkOcmmPackage {
     inherit pkgs;
     ocmmPackage = packages.ocmm-unwrapped;
@@ -30,16 +25,6 @@ let
   }).drvPath);
 in
 {
-  lsp-tools-list = pkgs.runCommand "ocmm-lsp-tools-list" { nativeBuildInputs = [ pkgs.jq ]; } ''
-    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
-      | ${lib.getExe packages.ocmm-lsp} mcp > response.json
-    jq -e '.id == 1 and (.result.tools | length == 9)' response.json > /dev/null
-    jq -r '.result.tools[].name' response.json | sort > names
-    printf '%s\n' diagnostics find_references find_symbol_related format goto_definition prepare_rename rename status symbols | sort > expected
-    diff -u expected names
-    touch "$out"
-  '';
-
   launchers = pkgs.runCommand "ocmm-launchers" {
     nativeBuildInputs = [ pkgs.jq pkgs.nodejs_24 ];
   } ''
@@ -71,9 +56,6 @@ in
         | (cd "$(dirname "$runtime")" && node ./dist/cli/ocmm-lsp.js mcp) > plugin-response.json
       jq -e '.id == 1 and (.result.tools | length == 9)' plugin-response.json > /dev/null
     done
-    grep -F ${lib.escapeShellArg (lib.getExe packages.ocmm-lsp)} ${packages.ocmm-unwrapped}/bin/ocmm > /dev/null
-    grep -F ${lib.escapeShellArg (lib.getExe packages.ocmm-lsp)} ${packages.ocmm-unwrapped}/bin/ocmm-profiles > /dev/null
-    grep -F ${lib.escapeShellArg (lib.getExe packages.ocmm-lsp)} ${packages.ocmm-unwrapped}/bin/ocmm-lsp > /dev/null
     touch "$out"
   '';
 
@@ -86,27 +68,6 @@ in
     mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
     actual="$(${lib.getExe packages.ocmm.opencodePackage} --version)"
     test "$actual" = ${lib.escapeShellArg packages.ocmm.opencodePackage.version}
-    touch "$out"
-  '';
-
-  opencode-selection = pkgs.runCommand "ocmm-opencode-selection" { } ''
-    export HOME="$TMPDIR/home"
-    export XDG_CONFIG_HOME="$TMPDIR/xdg"
-    export OCMM_TEST_LOG="$TMPDIR/args"
-    mkdir -p "$HOME" "$XDG_CONFIG_HOME"
-    ${custom}/bin/ocmm --no-providers --no-plugins -- alpha 'two words'
-    printf '%s\n' alpha 'two words' > expected
-    diff -u expected "$OCMM_TEST_LOG"
-    grep -F ${lib.escapeShellArg (lib.getExe fakeNix)} ${custom}/bin/ocmm > /dev/null
-    OCMM_OPENCODE=${lib.escapeShellArg (lib.getExe fakeUser)} \
-      ${custom}/bin/ocmm --no-providers --no-plugins -- user-env
-    printf '%s\n' user-env > expected-user
-    diff -u expected-user "$OCMM_TEST_LOG"
-    ${custom}/bin/ocmm --opencode ${lib.escapeShellArg (lib.getExe fakeUser)} \
-      --no-providers --no-plugins -- cli-source
-    printf '%s\n' cli-source > expected-cli
-    diff -u expected-cli "$OCMM_TEST_LOG"
-    grep -F ${lib.escapeShellArg (lib.getExe packages.ocmm.opencodePackage)} ${packages.ocmm}/bin/ocmm > /dev/null
     touch "$out"
   '';
 

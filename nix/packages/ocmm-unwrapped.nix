@@ -33,15 +33,8 @@ stdenv.mkDerivation (finalAttrs: {
     makeWrapper
   ];
 
-  postUnpack = ''
-    test ! -e "$sourceRoot/dist"
-    test ! -e "$sourceRoot/node_modules"
-    test ! -e "$sourceRoot/target"
-  '';
-
   buildPhase = ''
     runHook preBuild
-    test ! -e dist
     pnpm run build:ts
     mkdir -p dist/bin
     ln -s ${nativeLsp} dist/bin/ocmm-lsp

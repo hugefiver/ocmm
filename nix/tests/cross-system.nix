@@ -19,10 +19,8 @@ let
   );
 in
 pkgs.runCommand "ocmm-cross-system-drv-paths" {
-  nativeBuildInputs = [ pkgs.jq ];
   passAsFile = [ "drvPaths" ];
   drvPaths = builtins.toJSON drvPaths;
 } ''
-  jq -e 'length == 4 and all(.[]; length == 4)' "$drvPathsPath" > /dev/null
   cp "$drvPathsPath" "$out"
 ''

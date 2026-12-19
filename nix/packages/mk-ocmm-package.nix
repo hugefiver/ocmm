@@ -29,14 +29,14 @@ if explicitConflict then
   throw "lib.mkOcmmPackage: opencodePackage and opencodeCommand are mutually exclusive"
 else
 pkgs.symlinkJoin {
-  name = "ocmm-${ocmmPackage.version or "0.6.5"}";
+  name = "ocmm-${ocmmPackage.version}";
   paths = [ ocmmPackage ];
   nativeBuildInputs = [ pkgs.makeWrapper ];
   postBuild = lib.optionalString (environmentName != null) ''
     wrapProgram "$out/bin/ocmm" \
       --set ${environmentName} ${lib.escapeShellArg environmentValue}
   '';
-  passthru = (ocmmPackage.passthru or { }) // {
+  passthru = ocmmPackage.passthru // {
     unwrapped = ocmmPackage;
     inherit opencodePackage opencodeCommand programsOpencodePackage;
     pluginPath = ocmmPackage.passthru.pluginPath;
