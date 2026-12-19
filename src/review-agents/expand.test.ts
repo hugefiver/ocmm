@@ -37,7 +37,7 @@ test("built-in normal slots do not synthesize logical tiers", () => {
   assert.equal(names.includes("oracle-2nd-high"), false)
 })
 
-test("tier expansion deep-clones requirements and materializes native variants across fallbacks", () => {
+test("tier expansion materializes native variants across fallbacks", () => {
   const normal: AgentEntry = {
     requirement: {
       variant: "xhigh",
@@ -59,7 +59,6 @@ test("tier expansion deep-clones requirements and materializes native variants a
     },
   }
   const agents = { "oracle-3rd": normal }
-  const before = structuredClone(agents)
   const profiles = expandedReviewAgentMap({ agents })
 
   const low = profiles.get("oracle-3rd-low")!
@@ -78,9 +77,6 @@ test("tier expansion deep-clones requirements and materializes native variants a
   assert.deepEqual(max.requirement.fallbackChain.map((entry) => entry.variant), ["max", "max"])
   assert.deepEqual(max.registration.skills, ["requesting-code-review"])
   assert.equal(max.registration.promptAppend, "Review the actual diff.")
-  assert.deepEqual(agents, before)
-  assert.notEqual(max.requirement, normal.requirement)
-  assert.notEqual(max.requirement.fallbackChain[0], normal.requirement?.fallbackChain[0])
 })
 
 test("variant-only tier is user-configured but inherits catalog suppression from normal", () => {

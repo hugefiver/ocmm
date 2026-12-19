@@ -12,12 +12,17 @@ import {
 } from "./effective-route.ts"
 
 const fastModels = (overrides: Partial<FastModelsConfig> = {}): FastModelsConfig => ({
-  providers: [],
-  mappings: {},
-  defaultRules: false,
-  rules: [],
-  ...overrides,
+  providers: [], mappings: {}, defaultRules: false, rules: [], ...overrides,
 })
+
+const selectArgs = (
+  selectedModel: string,
+  fastMode: boolean,
+  configured: FastModelsConfig,
+  catalogModels?: ReadonlySet<string>,
+) => ({ selectedModel, fastMode, fastModels: configured, catalogModels })
+
+const chain = (...fallbackChain: ModelRequirement["fallbackChain"]): ModelRequirement => ({ fallbackChain })
 
 const metadataRequirement = (): ModelRequirement => ({
   reasoning: "high",
@@ -48,246 +53,225 @@ test("fast activation accepts only exact 1 and true values", () => {
   assert.equal(parseFastModeValue("true"), true)
 })
 
-test("explicit mappings win without catalog visibility and preserve slash-containing provider-local IDs", () => {
+test("selectFastPath applies mapping, catalog, suppression, and option fallback precedence", () => {
   const selectedModel = "google/publishers/google/models/gemini-3"
   const modelID = "publishers/google/models/gemini-3-fast"
-  const args = {
-    selectedModel,
-    fastMode: true,
-    fastModels: fastModels({
-      providers: ["google"],
-      mappings: { [selectedModel]: modelID },
-    }),
-  }
-
-  assert.deepEqual(selectFastPath(args), { kind: "model", modelID })
-  assert.deepEqual(buildEffectiveModelRoute({
-    ...args,
-    requirement: { fallbackChain: [{ providers: ["google"], model: "publishers/google/models/gemini-3" }] },
-    requirementSource: "agent-default",
-    primarySource: "builtin-requirement",
-  }).fastPath, { kind: "model", modelID })
-})
-
-test("an allowlisted explicit self mapping suppresses suffix and options routes", () => {
-  const rules = [{ match: { provider: "openai" }, options: { serviceTier: "flex" } }]
-  assert.deepEqual(selectFastPath({
-    selectedModel: "openai/gpt-5.6",
-    fastMode: true,
-    fastModels: fastModels({
-      providers: ["openai"],
-      mappings: { "openai/gpt-5.6": "gpt-5.6" },
-      rules,
-    }),
-    catalogModels: new Set(["gpt-5.6-fast"]),
-  }), { kind: "off" })
-})
-
-test("explicit mappings run before already-fast suppression", () => {
-  const args = {
-    selectedModel: "openai/gpt-5.6-fast",
-    fastMode: true,
-    fastModels: fastModels({ providers: ["openai"] }),
-  }
-  assert.deepEqual(selectFastPath(args), { kind: "off" })
-  assert.deepEqual(selectFastPath({
-    ...args,
-    fastModels: fastModels({
-      providers: ["openai"],
-      mappings: { "openai/gpt-5.6-fast": "gpt-5.6-turbo" },
-    }),
-  }), { kind: "model", modelID: "gpt-5.6-turbo" })
-})
-
-test("an allowlisted catalog suffix beats option routing", () => {
-  const rules = [{ match: { model: "gpt-*" }, options: { serviceTier: "flex" } }]
-  assert.deepEqual(selectFastPath({
-    selectedModel: "openai/gpt-5.6",
-    fastMode: true,
-    fastModels: fastModels({ providers: ["openai"], rules }),
-    catalogModels: new Set(["gpt-5.6-fast"]),
-  }), { kind: "model", modelID: "gpt-5.6-fast" })
-})
-
-test("fast paths fall through to options for provider and catalog promotion misses", () => {
-  const rules = [{ match: { provider: "*" }, options: { nested: { enabled: true } } }]
-  const cases = [
-    fastModels({ providers: [], defaultRules: true, rules }),
-    fastModels({ providers: ["OpenAI"], defaultRules: true, rules }),
-    fastModels({ providers: ["openai"], defaultRules: true, rules }),
-  ]
-  const catalogModels = new Set<string>()
-  for (const configured of cases) {
-    const fastPath = selectFastPath({
-      selectedModel: "openai/gpt-5.6",
-      fastMode: true,
-      fastModels: configured,
-      catalogModels,
-    })
-    assert.deepEqual(fastPath, { kind: "options", defaultRules: true, rules })
-    assert.equal(fastPath.kind, "options")
-    assert.notEqual(fastPath.rules, configured.rules)
-  }
-  assert.deepEqual(selectFastPath({
-    selectedModel: "openai/gpt-5.6",
-    fastMode: true,
-    fastModels: fastModels(),
-    catalogModels,
-  }), { kind: "options", defaultRules: false, rules: [] })
-})
-
-test("disabled and invalid selected identities are off", () => {
+  const flexRules = [{ match: { provider: "openai" }, options: { serviceTier: "flex" } }]
+  const wildcardRules = [{ match: { model: "gpt-*" }, options: { serviceTier: "flex" } }]
+  const optionsRules = [{ match: { provider: "*" }, options: { nested: { enabled: true } } }]
   const automatic = new Set(["gpt-5.6-fast"])
-  assert.deepEqual(selectFastPath({
-    selectedModel: "openai/gpt-5.6",
-    fastMode: false,
-    fastModels: fastModels({ providers: ["openai"] }),
-    catalogModels: automatic,
-  }), { kind: "off" })
-  for (const selectedModel of ["gpt-5.6", "/gpt-5.6", "openai/"]) {
-    assert.deepEqual(selectFastPath({
-      selectedModel,
-      fastMode: true,
-      fastModels: fastModels({ providers: ["openai"] }),
-      catalogModels: automatic,
-    }), { kind: "off" })
+  const cases: [string, Parameters<typeof selectFastPath>[0], ReturnType<typeof selectFastPath>][] = [
+    [
+      "explicit mappings win without catalog visibility and preserve slash-containing model IDs",
+      selectArgs(selectedModel, true, fastModels({ providers: ["google"], mappings: { [selectedModel]: modelID } })),
+      { kind: "model", modelID },
+    ],
+    [
+      "allowlisted explicit self mapping suppresses suffix and option routes",
+      selectArgs("openai/gpt-5.6", true, fastModels({
+        providers: ["openai"], mappings: { "openai/gpt-5.6": "gpt-5.6" }, rules: flexRules,
+      }), automatic),
+      { kind: "off" },
+    ],
+    [
+      "already-fast selection is off without an explicit mapping",
+      selectArgs("openai/gpt-5.6-fast", true, fastModels({ providers: ["openai"] })),
+      { kind: "off" },
+    ],
+    [
+      "explicit mapping runs before already-fast suppression",
+      selectArgs("openai/gpt-5.6-fast", true, fastModels({
+        providers: ["openai"], mappings: { "openai/gpt-5.6-fast": "gpt-5.6-turbo" },
+      })),
+      { kind: "model", modelID: "gpt-5.6-turbo" },
+    ],
+    [
+      "allowlisted catalog suffix beats option routing",
+      selectArgs("openai/gpt-5.6", true, fastModels({ providers: ["openai"], rules: wildcardRules }), automatic),
+      { kind: "model", modelID: "gpt-5.6-fast" },
+    ],
+    [
+      "unconfigured fast policy returns a fresh empty options route",
+      selectArgs("openai/gpt-5.6", true, fastModels(), new Set<string>()),
+      { kind: "options", defaultRules: false, rules: [] },
+    ],
+    [
+      "disabled fast mode stays off",
+      selectArgs("openai/gpt-5.6", false, fastModels({ providers: ["openai"] }), automatic),
+      { kind: "off" },
+    ],
+  ]
+  for (const providers of [[], ["OpenAI"], ["openai"]]) {
+    cases.push([
+      `provider/catalog promotion miss falls through to options for ${JSON.stringify(providers)}`,
+      selectArgs("openai/gpt-5.6", true, fastModels({ providers, defaultRules: true, rules: optionsRules }), new Set()),
+      { kind: "options", defaultRules: true, rules: optionsRules },
+    ])
+  }
+  for (const selected of ["gpt-5.6", "/gpt-5.6", "openai/"]) {
+    cases.push([
+      `invalid selected identity ${JSON.stringify(selected)} is off`,
+      selectArgs(selected, true, fastModels({ providers: ["openai"] }), automatic),
+      { kind: "off" },
+    ])
+  }
+
+  for (const [name, args, expected] of cases) {
+    const result = selectFastPath(args)
+    assert.deepEqual(result, expected, name)
+    if (result.kind === "options") assert.notEqual(result.rules, args.fastModels.rules, name)
   }
 })
 
-test("materializing an exact primary copies controls, pins the provider, and removes only its baseline", () => {
+test("materializeSelectedPrimary retains matched baseline controls and fallback order", () => {
+  const exact = metadataRequirement()
+  const gpt = chain(
+    { providers: ["openai"], model: "gpt-5.4", temperature: 0.1 },
+    { providers: ["openai"], model: "gpt-5.6-terra", temperature: 0.3, thinking: { type: "enabled", budgetTokens: 99 } },
+  )
+  const glm = chain(
+    { providers: ["zhipu"], model: "glm-5.1", reasoningEffort: "max", temperature: 0.1 },
+    { providers: ["other"], model: "fallback" },
+  )
+  const boundary = chain(
+    { providers: ["openai"], model: "gpt-5.4", temperature: 0.1 },
+    { providers: ["openai", "github-copilot"], model: "gpt-5.5", temperature: 0.2, topP: 0.8 },
+    { providers: ["anthropic"], model: "claude-opus-4-7" },
+  )
+  const unmatched = metadataRequirement()
+  const bridge = metadataRequirement()
+  const ordering = chain(
+    { providers: ["a", "b"], model: "same" },
+    { providers: ["a", "b"], model: "same", temperature: 0.5 },
+    { providers: ["b", "a"], model: "same" },
+    { providers: ["a"], model: "other" },
+  )
+  const cases: [string, ModelRequirement, string, ModelRequirement][] = [
+    [
+      "exact primary copies controls, pins the provider, and removes only its baseline",
+      exact,
+      "openai/gpt-5.5",
+      {
+        ...exact,
+        requiresProvider: ["openai", "github-copilot"],
+        fallbackChain: [
+          { ...exact.fallbackChain[0]!, providers: ["openai"] },
+          { ...exact.fallbackChain[1]!, providers: ["anthropic"] },
+        ],
+      },
+    ],
+    [
+      "GPT successor retains its baseline controls and removes its baseline index",
+      gpt,
+      "openai/gpt-5.7-terra",
+      chain(
+        { providers: ["openai"], model: "gpt-5.7-terra", temperature: 0.3, thinking: { type: "enabled", budgetTokens: 99 } },
+        { providers: ["openai"], model: "gpt-5.4", temperature: 0.1 },
+      ),
+    ],
+    [
+      "GLM successor retains its baseline controls and removes its baseline index",
+      glm,
+      "zhipu/glm-5.3",
+      chain(
+        { providers: ["zhipu"], model: "glm-5.3", reasoningEffort: "max", temperature: 0.1 },
+        { providers: ["other"], model: "fallback" },
+      ),
+    ],
+    [
+      "boundary-prefix primary retains controls and removes only the matched index",
+      boundary,
+      "openai/gpt-5.5-20260713",
+      chain(
+        { providers: ["openai"], model: "gpt-5.5-20260713", temperature: 0.2, topP: 0.8 },
+        { providers: ["openai"], model: "gpt-5.4", temperature: 0.1 },
+        { providers: ["anthropic"], model: "claude-opus-4-7" },
+      ),
+    ],
+    [
+      "unmatched primary synthesizes requirement reasoning and variant while keeping every baseline",
+      unmatched,
+      "openai/zzz-unmatched-model",
+      {
+        ...unmatched,
+        fallbackChain: [
+          { providers: ["openai"], model: "zzz-unmatched-model", reasoning: "high", variant: "max" },
+          { ...unmatched.fallbackChain[0]!, providers: ["openai", "github-copilot"] },
+          { ...unmatched.fallbackChain[1]!, providers: ["anthropic"] },
+        ],
+      },
+    ],
+    [
+      "GPT-6 no-lane flagship retains its matched baseline controls and removes that index only",
+      bridge,
+      "openai/gpt-6-astra",
+      {
+        ...bridge,
+        fallbackChain: [
+          { ...bridge.fallbackChain[0]!, providers: ["openai"], model: "gpt-6-astra" },
+          { ...bridge.fallbackChain[1]!, providers: ["anthropic"] },
+        ],
+      },
+    ],
+    [
+      "provider ordering is preserved while exact identities are stable-deduped",
+      ordering,
+      "p/new",
+      chain(
+        { providers: ["p"], model: "new" },
+        { providers: ["a", "b"], model: "same" },
+        { providers: ["b", "a"], model: "same" },
+        { providers: ["a"], model: "other" },
+      ),
+    ],
+  ]
+
+  for (const [name, requirement, selectedModel, expected] of cases) {
+    assert.deepEqual(materializeSelectedPrimary(requirement, selectedModel), expected, name)
+  }
+})
+
+test("materializeSelectedPrimary clones unqualified requirements and isolates mutable controls", () => {
   const requirement = metadataRequirement()
   const materialized = materializeSelectedPrimary(requirement, "openai/gpt-5.5")
-
-  assert.deepEqual(materialized, {
-    ...requirement,
-    requiresProvider: ["openai", "github-copilot"],
-    fallbackChain: [
-      { ...requirement.fallbackChain[0]!, providers: ["openai"] },
-      { ...requirement.fallbackChain[1]!, providers: ["anthropic"] },
-    ],
-  })
   materialized.fallbackChain[0]!.providers.push("mutated")
   materialized.fallbackChain[0]!.thinking!.budgetTokens = 1
   assert.deepEqual(requirement.fallbackChain[0]!.providers, ["openai", "github-copilot"])
   assert.equal(requirement.fallbackChain[0]!.thinking!.budgetTokens, 4_000)
+
+  const unqualified = metadataRequirement()
+  const cloned = materializeSelectedPrimary(unqualified, "gpt-5.5")
+  assert.deepEqual(cloned, unqualified)
+  assert.notEqual(cloned.fallbackChain, unqualified.fallbackChain)
+  assert.notEqual(cloned.fallbackChain[0]!.providers, unqualified.fallbackChain[0]!.providers)
+  assert.ok(cloned.fallbackChain.every((entry) => entry.providers.length > 0))
 })
 
-test("materializing successor primaries retains GPT and GLM baseline controls and removes their baseline index", () => {
-  const gpt: ModelRequirement = {
-    fallbackChain: [
-      { providers: ["openai"], model: "gpt-5.4", temperature: 0.1 },
-      { providers: ["openai"], model: "gpt-5.6-terra", temperature: 0.3, thinking: { type: "enabled", budgetTokens: 99 } },
-    ],
-  }
-  assert.deepEqual(materializeSelectedPrimary(gpt, "openai/gpt-5.7-terra").fallbackChain, [
-    { providers: ["openai"], model: "gpt-5.7-terra", temperature: 0.3, thinking: { type: "enabled", budgetTokens: 99 } },
-    { providers: ["openai"], model: "gpt-5.4", temperature: 0.1 },
-  ])
-
-  const glm: ModelRequirement = {
-    fallbackChain: [
-      { providers: ["zhipu"], model: "glm-5.1", reasoningEffort: "max", temperature: 0.1 },
-      { providers: ["other"], model: "fallback" },
-    ],
-  }
-  assert.deepEqual(materializeSelectedPrimary(glm, "zhipu/glm-5.3").fallbackChain, [
-    { providers: ["zhipu"], model: "glm-5.3", reasoningEffort: "max", temperature: 0.1 },
-    { providers: ["other"], model: "fallback" },
-  ])
-})
-
-test("materializing a boundary-prefix primary retains its controls and removes only the matched index", () => {
-  const requirement: ModelRequirement = {
-    fallbackChain: [
-      { providers: ["openai"], model: "gpt-5.4", temperature: 0.1 },
-      { providers: ["openai", "github-copilot"], model: "gpt-5.5", temperature: 0.2, topP: 0.8 },
-      { providers: ["anthropic"], model: "claude-opus-4-7" },
-    ],
-  }
-
-  assert.deepEqual(materializeSelectedPrimary(requirement, "openai/gpt-5.5-20260713").fallbackChain, [
-    { providers: ["openai"], model: "gpt-5.5-20260713", temperature: 0.2, topP: 0.8 },
-    { providers: ["openai"], model: "gpt-5.4", temperature: 0.1 },
-    { providers: ["anthropic"], model: "claude-opus-4-7" },
-  ])
-})
-
-test("materializing an unmatched primary synthesizes it with native requirement reasoning and variant and keeps every baseline", () => {
-  const requirement = metadataRequirement()
-  const materialized = materializeSelectedPrimary(requirement, "openai/zzz-unmatched-model")
-
-  assert.deepEqual(materialized.fallbackChain, [
-    { providers: ["openai"], model: "zzz-unmatched-model", reasoning: "high", variant: "max" },
-    { ...requirement.fallbackChain[0]!, providers: ["openai", "github-copilot"] },
-    { ...requirement.fallbackChain[1]!, providers: ["anthropic"] },
-  ])
-  assert.deepEqual(materialized.requiresProvider, ["openai", "github-copilot"])
-})
-
-test("materializing the GPT-6 no-lane flagship retains its matched baseline controls and removes that index only", () => {
-  const requirement = metadataRequirement()
-  const materialized = materializeSelectedPrimary(requirement, "openai/gpt-6-astra")
-
-  assert.deepEqual(materialized.fallbackChain, [
-    { ...requirement.fallbackChain[0]!, providers: ["openai"], model: "gpt-6-astra" },
-    { ...requirement.fallbackChain[1]!, providers: ["anthropic"] },
-  ])
-  assert.deepEqual(materialized.requiresProvider, ["openai", "github-copilot"])
-})
-
-test("an unqualified selected model returns a deep-cloned baseline without empty providers", () => {
-  const requirement = metadataRequirement()
-  const materialized = materializeSelectedPrimary(requirement, "gpt-5.5")
-
-  assert.deepEqual(materialized, requirement)
-  assert.notEqual(materialized.fallbackChain, requirement.fallbackChain)
-  assert.notEqual(materialized.fallbackChain[0]!.providers, requirement.fallbackChain[0]!.providers)
-  assert.ok(materialized.fallbackChain.every((entry) => entry.providers.length > 0))
-})
-
-test("primary materialization preserves distinct provider ordering and stable-dedupes exact identities", () => {
-  const requirement: ModelRequirement = {
-    fallbackChain: [
-      { providers: ["a", "b"], model: "same" },
-      { providers: ["a", "b"], model: "same", temperature: 0.5 },
-      { providers: ["b", "a"], model: "same" },
-      { providers: ["a"], model: "other" },
-    ],
-  }
-  const materialized = materializeSelectedPrimary(requirement, "p/new")
-
-  assert.deepEqual(materialized.fallbackChain, [
-    { providers: ["p"], model: "new" },
-    { providers: ["a", "b"], model: "same" },
-    { providers: ["b", "a"], model: "same" },
-    { providers: ["a"], model: "other" },
-  ])
-})
-
-test("an options fast path leaves the selected model and materialized fallback chain unchanged", () => {
-  const requirement: ModelRequirement = {
-    fallbackChain: [
-      { providers: ["outside", "fallback"], model: "original", variant: "high" },
-      { providers: ["fallback"], model: "later", variant: "low" },
-    ],
-  }
-  const rules = [{ match: { provider: "outside" }, options: { serviceTier: "flex" } }]
-  const route = buildEffectiveModelRoute({
+test("buildEffectiveModelRoute preserves options routes and prepends copied fast primaries", () => {
+  const optionsRequirement = chain(
+    { providers: ["outside", "fallback"], model: "original", variant: "high" },
+    { providers: ["fallback"], model: "later", variant: "low" },
+  )
+  const optionsRules = [{ match: { provider: "outside" }, options: { serviceTier: "flex" } }]
+  assert.deepEqual(buildEffectiveModelRoute({
     selectedModel: "outside/original",
-    requirement,
+    requirement: optionsRequirement,
     requirementSource: "agent-default",
     primarySource: "builtin-requirement",
     fastMode: true,
-    fastModels: fastModels({ defaultRules: true, rules }),
+    fastModels: fastModels({ defaultRules: true, rules: optionsRules }),
     catalogModels: new Set(["original-fast"]),
+  }), {
+    model: "outside/original",
+    requirement: chain(
+      { providers: ["outside"], model: "original", variant: "high" },
+      { providers: ["fallback"], model: "later", variant: "low" },
+    ),
+    requirementSource: "agent-default",
+    primarySource: "builtin-requirement",
+    fastPath: { kind: "options", defaultRules: true, rules: optionsRules },
   })
 
-  assert.equal(route.model, "outside/original")
-  assert.deepEqual(route.requirement, materializeSelectedPrimary(requirement, "outside/original"))
-  assert.deepEqual(route.fastPath, { kind: "options", defaultRules: true, rules })
-})
-
-test("an effective fast route prepends the copied fast primary and retains distinct stable fallbacks", () => {
   const requirement: ModelRequirement = {
     variant: "max",
     requiresModel: "original",
@@ -310,23 +294,15 @@ test("an effective fast route prepends the copied fast primary and retains disti
       { providers: ["github-copilot", "openai"], model: "original", variant: "low" },
     ],
   }
-
   const route: EffectiveModelRoute = buildEffectiveModelRoute({
     selectedModel: "openai/original",
     requirement,
     requirementSource: "agent-default",
     primarySource: "catalog-upgrade",
     fastMode: true,
-    fastModels: fastModels({
-      providers: ["openai"],
-      mappings: { "openai/original": "original-fast" },
-    }),
+    fastModels: fastModels({ providers: ["openai"], mappings: { "openai/original": "original-fast" } }),
   })
-
-  const original = {
-    ...requirement.fallbackChain[0]!,
-    providers: ["openai"],
-  }
+  const original = { ...requirement.fallbackChain[0]!, providers: ["openai"] }
   assert.deepEqual(route, {
     model: "openai/original-fast",
     requirement: {

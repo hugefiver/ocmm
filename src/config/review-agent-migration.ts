@@ -23,12 +23,9 @@
  * which discards only the invalid field or entry and preserves valid siblings.
  */
 
-export type ReviewConfigSpelling = "canonical" | "legacy-oracle-high" | "oracle-second-alias"
-
 export type ReviewConfigOrigin = {
-  canonicalKey: "oracle-2nd"
   originalKey: "oracle-2nd" | "oracle-high" | "oracle-second"
-  spelling: ReviewConfigSpelling
+  spelling: "canonical" | "legacy-oracle-high" | "oracle-second-alias"
   source: string
 }
 
@@ -71,7 +68,7 @@ function migrationTarget(originalKey: string): "oracle-2nd" | null {
   return null
 }
 
-function spellingOf(originalKey: string): ReviewConfigSpelling {
+function spellingOf(originalKey: string): ReviewConfigOrigin["spelling"] {
   if (originalKey === "oracle-high") return "legacy-oracle-high"
   if (originalKey === "oracle-second") return "oracle-second-alias"
   return "canonical"
@@ -89,7 +86,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  *
  * Throws `ReviewConfigConflictError` if two different spellings inside the
  * SAME agents map target `oracle-2nd` (e.g. `oracle-high` and `oracle-2nd`
- * both present). Identical spellings are impossible inside one object.
+ * both present).
  */
 function canonicalizeAgentsMap(
   agents: Record<string, unknown>,
@@ -106,13 +103,9 @@ function canonicalizeAgentsMap(
     }
     if (origins.has(canonicalKey)) {
       const existing = origins.get(canonicalKey)!
-      if (existing.originalKey !== originalKey) {
-        throw new ReviewConfigConflictError(
-          `review-agent spelling conflict in ${source}: agents.${existing.originalKey} and agents.${originalKey} both target agents.${canonicalKey}`,
-        )
-      }
-      // Same spelling twice is impossible in a single object; skip defensively.
-      continue
+      throw new ReviewConfigConflictError(
+        `review-agent spelling conflict in ${source}: agents.${existing.originalKey} and agents.${originalKey} both target agents.${canonicalKey}`,
+      )
     }
     if (rewritten === null) {
       // Lazily shallow-copy the enclosing map so we never mutate input.
@@ -121,7 +114,6 @@ function canonicalizeAgentsMap(
     if (canonicalKey !== originalKey) delete (rewritten as Record<string, unknown>)[originalKey]
     rewritten[canonicalKey] = entry
     origins.set(canonicalKey, {
-      canonicalKey,
       originalKey: originalKey as ReviewConfigOrigin["originalKey"],
       spelling: spellingOf(originalKey),
       source,

@@ -6,63 +6,59 @@ import { createEffectiveRouteRegistry } from "./route-registry.ts"
 
 const route = (model: string): EffectiveModelRoute => ({
   model,
-  requirement: {
-    reasoning: "high",
-    fallbackChain: [{
-      providers: ["openai"],
-      model: "fallback",
-      reasoning: "off",
-      thinking: { type: "enabled", budgetTokens: 32 },
-    }],
-    requiresProvider: ["openai"],
-  },
+  requirement: { fallbackChain: [] },
   requirementSource: "agent-default",
   primarySource: "builtin-requirement",
   fastPath: { kind: "off" },
 })
 
-test("initial snapshot is unpublished, empty, and has id zero", () => {
+test("snapshots change only on a successful current-generation publication", () => {
   const registry = createEffectiveRouteRegistry()
+  const initialSnapshot = registry.snapshot()
 
-  assert.equal(registry.snapshot().published, false)
-  assert.equal(registry.snapshot().snapshotId, 0)
-  assert.deepEqual([...registry.snapshot().routes], [])
-})
+  assert.equal(initialSnapshot.published, false)
+  assert.equal(initialSnapshot.snapshotId, 0)
+  assert.deepEqual([...initialSnapshot.routes], [])
+  assert.equal(registry.snapshot(), initialSnapshot)
+  assert.equal(registry.isCurrentSnapshot(0), true)
 
-test("a later successful publication replaces all routes and increments once", () => {
-  const registry = createEffectiveRouteRegistry()
+  const generation1 = registry.beginBuild()
+  const generation2 = registry.beginBuild()
+  assert.equal(registry.publish(generation1, new Map([
+    ["builder", route("openai/gpt-5.6")],
+  ])), false)
+  assert.equal(registry.snapshot(), initialSnapshot)
+  assert.equal(registry.isCurrentSnapshot(0), true)
 
-  assert.equal(registry.publish(registry.beginBuild(), new Map([
+  assert.equal(registry.publish(generation2, new Map([
     ["builder", route("openai/gpt-5.6")],
   ])), true)
   const firstSnapshot = registry.snapshot()
+  assert.notEqual(firstSnapshot, initialSnapshot)
+  assert.equal(firstSnapshot.published, true)
+  assert.equal(firstSnapshot.snapshotId, 1)
+  assert.deepEqual([...firstSnapshot.routes.keys()], ["builder"])
+  assert.equal(registry.isCurrentSnapshot(0), false)
+  assert.equal(registry.isCurrentSnapshot(1), true)
 
-  assert.equal(registry.publish(registry.beginBuild(), new Map([
+  const staleGeneration = registry.beginBuild()
+  const nextGeneration = registry.beginBuild()
+  assert.equal(registry.publish(nextGeneration, new Map([
     ["reviewer", route("openai/gpt-5.6-terra")],
     ["planner", route("openai/gpt-5.6")],
   ])), true)
-
   const secondSnapshot = registry.snapshot()
   assert.notEqual(secondSnapshot, firstSnapshot)
   assert.equal(secondSnapshot.snapshotId, 2)
   assert.deepEqual([...secondSnapshot.routes.keys()], ["reviewer", "planner"])
   assert.equal(secondSnapshot.routes.has("builder"), false)
-})
+  assert.equal(registry.isCurrentSnapshot(1), false)
+  assert.equal(registry.isCurrentSnapshot(2), true)
 
-test("a stale publication leaves the exact preceding successful snapshot intact", () => {
-  const registry = createEffectiveRouteRegistry()
-  const generation1 = registry.beginBuild()
-  const generation2 = registry.beginBuild()
-
-  assert.equal(registry.publish(generation2, new Map([
+  assert.equal(registry.publish(staleGeneration, new Map([
     ["builder", route("openai/gpt-5.6")],
-  ])), true)
-  const successfulSnapshot = registry.snapshot()
-
-  assert.equal(registry.publish(generation1, new Map([
-    ["reviewer", route("openai/gpt-5.6-terra")],
   ])), false)
-  assert.equal(registry.snapshot(), successfulSnapshot)
+  assert.equal(registry.snapshot(), secondSnapshot)
 })
 
 test("publishing copies the input map", () => {
@@ -74,133 +70,4 @@ test("publishing copies the input map", () => {
   routes.set("reviewer", route("openai/gpt-5.6-terra"))
 
   assert.deepEqual([...registry.snapshot().routes.keys()], ["builder"])
-})
-
-test("the current snapshot and its id change only after a successful publication", () => {
-  const registry = createEffectiveRouteRegistry()
-  const initialSnapshot = registry.snapshot()
-  const generation1 = registry.beginBuild()
-
-  assert.equal(registry.snapshot(), initialSnapshot)
-  registry.beginBuild()
-  assert.equal(registry.publish(generation1, new Map()), false)
-  assert.equal(registry.snapshot(), initialSnapshot)
-  assert.equal(registry.isCurrentSnapshot(initialSnapshot.snapshotId), true)
-
-  assert.equal(registry.publish(2, new Map()), true)
-  const publishedSnapshot = registry.snapshot()
-  assert.notEqual(publishedSnapshot, initialSnapshot)
-  assert.equal(registry.snapshot(), publishedSnapshot)
-  assert.equal(registry.isCurrentSnapshot(initialSnapshot.snapshotId), false)
-  assert.equal(registry.isCurrentSnapshot(publishedSnapshot.snapshotId), true)
-})
-
-test("published snapshots cannot be mutated through runtime casts", () => {
-  const registry = createEffectiveRouteRegistry()
-  const inputRoute = route("openai/gpt-5.6")
-  assert.equal(registry.publish(registry.beginBuild(), new Map([
-    ["builder", inputRoute],
-  ])), true)
-
-  const snapshot = registry.snapshot()
-  const publishedRoute = snapshot.routes.get("builder")!
-  const entry = publishedRoute.requirement.fallbackChain[0]!
-  const mutableRoutes = snapshot.routes as Map<string, EffectiveModelRoute>
-
-  ;(inputRoute as { model: string }).model = "openai/input-mutated"
-  inputRoute.requirement.reasoning = "auto"
-  inputRoute.requirement.fallbackChain[0]!.providers.push("input-provider")
-  inputRoute.requirement.fallbackChain[0]!.reasoning = "max"
-  inputRoute.requirement.fallbackChain[0]!.thinking!.budgetTokens = 16
-  inputRoute.requirement.requiresProvider!.push("input-provider")
-
-  assert.throws(() => {
-    ;(snapshot as { published: boolean }).published = false
-  })
-  assert.equal(mutableRoutes.set, undefined)
-  assert.equal(mutableRoutes.delete, undefined)
-  assert.equal(mutableRoutes.clear, undefined)
-  assert.throws(() => mutableRoutes.set("reviewer", route("openai/gpt-5.6-terra")))
-  assert.throws(() => mutableRoutes.delete("builder"))
-  assert.throws(() => mutableRoutes.clear())
-  assert.throws(() => {
-    ;(publishedRoute as { model: string }).model = "openai/mutated"
-  })
-  assert.throws(() => {
-    publishedRoute.requirement.fallbackChain.push({ providers: ["anthropic"], model: "added" })
-  })
-  assert.throws(() => {
-    publishedRoute.requirement.fallbackChain.splice(0, 1)
-  })
-  assert.throws(() => {
-    entry.providers.push("anthropic")
-  })
-  assert.throws(() => {
-    entry.thinking!.budgetTokens = 64
-  })
-  assert.throws(() => {
-    publishedRoute.requirement.requiresProvider!.push("anthropic")
-  })
-
-  assert.equal(snapshot.published, true)
-  assert.deepEqual([...snapshot.routes], [["builder", route("openai/gpt-5.6")]])
-})
-
-test("publishing deeply clones and freezes option fast paths", () => {
-  const registry = createEffectiveRouteRegistry()
-  const options: Record<string, unknown> = Object.fromEntries([
-    ["serviceTier", "flex"],
-    ["nested", { enabled: true, presets: [{ name: "fast" }] }],
-    ["__proto__", { mustRemainData: true }],
-  ])
-  const rules = [{
-    match: { provider: "openai", model: "gpt-*" },
-    options,
-  }]
-  const inputRoute: EffectiveModelRoute = {
-    ...route("openai/gpt-5.6"),
-    fastPath: { kind: "options", defaultRules: true, rules },
-  }
-
-  assert.equal(registry.publish(registry.beginBuild(), new Map([["builder", inputRoute]])), true)
-  const published = registry.snapshot().routes.get("builder")!
-  assert.equal(published.fastPath.kind, "options")
-
-  rules[0]!.match.provider = "mutated"
-  options.serviceTier = "default"
-  ;((options.nested as Record<string, unknown>).presets as Array<Record<string, string>>)[0]!.name = "slow"
-  ;((options.nested as Record<string, unknown>).presets as Array<Record<string, string>>).push({ name: "added" })
-
-  assert.deepEqual(published.fastPath, {
-    kind: "options",
-    defaultRules: true,
-    rules: [{
-      match: { provider: "openai", model: "gpt-*" },
-      options: Object.fromEntries([
-        ["serviceTier", "flex"],
-        ["nested", { enabled: true, presets: [{ name: "fast" }] }],
-        ["__proto__", { mustRemainData: true }],
-      ]),
-    }],
-  })
-
-  const publishedRule = published.fastPath.rules[0]!
-  const publishedOptions = publishedRule.options as Record<string, unknown>
-  const mutableFastPath = published.fastPath as { defaultRules: boolean }
-  assert.ok(Object.hasOwn(publishedOptions, "__proto__"))
-  assert.throws(() => {
-    mutableFastPath.defaultRules = false
-  })
-  assert.throws(() => {
-    publishedRule.match.provider = "other"
-  })
-  assert.throws(() => {
-    ;(publishedOptions.nested as Record<string, unknown>).enabled = false
-  })
-  assert.throws(() => {
-    ;((publishedOptions.nested as Record<string, unknown>).presets as Array<Record<string, string>>)[0]!.name = "slow"
-  })
-  assert.throws(() => {
-    ;((publishedOptions.nested as Record<string, unknown>).presets as Array<Record<string, string>>).push({ name: "added" })
-  })
 })

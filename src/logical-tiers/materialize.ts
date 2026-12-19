@@ -4,7 +4,7 @@ import type {
   LogicalTierVariantOverride,
   LogicalTierVariants,
 } from "../config/schema.ts"
-import type { Agent, FallbackEntry, ModelRequirement, Variant } from "../shared/types.ts"
+import { cloneModelRequirement, type Agent, type ModelRequirement, type Variant } from "../shared/types.ts"
 import {
   LOGICAL_TIER_ORDER,
   logicalTierProfileName,
@@ -36,22 +36,6 @@ export type MaterializedLogicalTierProfile = ResolvedLogicalTierBase & {
   logicalTier: LogicalTier
 }
 
-function cloneFallbackEntry(entry: FallbackEntry): FallbackEntry {
-  return {
-    ...entry,
-    providers: [...entry.providers],
-    ...(entry.thinking ? { thinking: { ...entry.thinking } } : {}),
-  }
-}
-
-function cloneRequirement(requirement: ModelRequirement): ModelRequirement {
-  return {
-    ...requirement,
-    fallbackChain: requirement.fallbackChain.map(cloneFallbackEntry),
-    ...(requirement.requiresProvider ? { requiresProvider: [...requirement.requiresProvider] } : {}),
-  }
-}
-
 function cloneRegistration(registration: AgentProfileRegistrationOverrides): AgentProfileRegistrationOverrides {
   return structuredClone(registration)
 }
@@ -59,13 +43,13 @@ function cloneRegistration(registration: AgentProfileRegistrationOverrides): Age
 function cloneResolvedBase(base: ResolvedLogicalTierBase): ResolvedLogicalTierBase {
   return {
     ...base,
-    requirement: cloneRequirement(base.requirement),
+    requirement: cloneModelRequirement(base.requirement),
     registration: cloneRegistration(base.registration),
   }
 }
 
 function withNativeVariant(requirement: ModelRequirement, variant: Variant): ModelRequirement {
-  const cloned = cloneRequirement(requirement)
+  const cloned = cloneModelRequirement(requirement)
   return {
     ...cloned,
     variant,
@@ -74,7 +58,7 @@ function withNativeVariant(requirement: ModelRequirement, variant: Variant): Mod
 }
 
 function replacePrimaryModel(requirement: ModelRequirement, model: string): ModelRequirement {
-  const cloned = cloneRequirement(requirement)
+  const cloned = cloneModelRequirement(requirement)
   const parsed = parseModelString(model)
   const primary = cloned.fallbackChain[0]
   if (!primary) throw new Error("logical tier profile has no primary fallback entry")
@@ -99,7 +83,7 @@ function applyLogicalTierOverride(
   if (typeof override === "string") return withNativeVariant(requirement, override)
   const withModel = "model" in override && override.model
     ? replacePrimaryModel(requirement, override.model)
-    : cloneRequirement(requirement)
+    : cloneModelRequirement(requirement)
   return override.variant ? withNativeVariant(withModel, override.variant) : withModel
 }
 
@@ -147,7 +131,7 @@ export function resolveLogicalTierBase(args: {
   )
   if (normalized?.requirement) {
     return {
-      requirement: cloneRequirement(normalized.requirement),
+      requirement: cloneModelRequirement(normalized.requirement),
       registration,
       resolutionSource: "user-config",
       suppressCatalogUpgrade: hasExplicitModelSelection(configured),
@@ -157,7 +141,7 @@ export function resolveLogicalTierBase(args: {
     const alias = normalizeAgentShorthand(args.builtin.defaultAlias, args.agents)
     if (alias?.requirement) {
       return {
-        requirement: cloneRequirement(alias.requirement),
+        requirement: cloneModelRequirement(alias.requirement),
         registration,
         resolutionSource: "user-config",
         suppressCatalogUpgrade: true,
@@ -166,7 +150,7 @@ export function resolveLogicalTierBase(args: {
   }
   if (args.builtin) {
     return {
-      requirement: cloneRequirement(args.builtin.requirement),
+        requirement: cloneModelRequirement(args.builtin.requirement),
       registration,
       resolutionSource: "agent-default",
       suppressCatalogUpgrade: false,

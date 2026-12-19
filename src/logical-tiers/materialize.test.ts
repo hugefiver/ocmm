@@ -8,6 +8,7 @@ import {
   resolveLogicalTierBase,
   type ResolvedLogicalTierBase,
 } from "./materialize.ts"
+import { logicalTierProfileName, splitLogicalTierProfileName } from "./names.ts"
 
 const base = (): ResolvedLogicalTierBase => ({
   requirement: {
@@ -32,6 +33,12 @@ const base = (): ResolvedLogicalTierBase => ({
   },
   resolutionSource: "agent-default",
   suppressCatalogUpgrade: false,
+})
+
+test("logical tier names keep normal and supported suffixes distinct", () => {
+  assert.deepEqual(splitLogicalTierProfileName("planner"), { baseName: "planner", logicalTier: "normal" })
+  assert.deepEqual(splitLogicalTierProfileName("planner-high"), { baseName: "planner", logicalTier: "high" })
+  assert.equal(logicalTierProfileName("planner", "normal"), "planner")
 })
 
 test("materialization emits normal plus explicit tiers without sharing mutable state", () => {

@@ -7,54 +7,13 @@
  *
  * On structural surprise, throws PatchError; caller falls back to full rewrite.
  */
-import { stripLeadingUtf8Bom } from "../shared/text.ts"
+import { stripJsoncCommentsAndTrailingCommas } from "./load.ts"
 
 export class PatchError extends Error {
   constructor(msg: string) {
     super(msg)
     this.name = "PatchError"
   }
-}
-
-/** Strip // line and /* block comments + trailing commas for validation only. */
-function stripJsonc(input: string): string {
-  input = stripLeadingUtf8Bom(input)
-  let out = ""
-  let i = 0
-  let inStr: '"' | "'" | null = null
-  while (i < input.length) {
-    const c = input[i]
-    if (inStr) {
-      out += c
-      if (c === "\\" && i + 1 < input.length) {
-        out += input[i + 1]
-        i += 2
-        continue
-      }
-      if (c === inStr) inStr = null
-      i++
-      continue
-    }
-    if (c === '"' || c === "'") {
-      inStr = c as '"' | "'"
-      out += c
-      i++
-      continue
-    }
-    if (c === "/" && input[i + 1] === "/") {
-      const nl = input.indexOf("\n", i + 2)
-      i = nl < 0 ? input.length : nl
-      continue
-    }
-    if (c === "/" && input[i + 1] === "*") {
-      const end = input.indexOf("*/", i + 2)
-      i = end < 0 ? input.length : end + 2
-      continue
-    }
-    out += c
-    i++
-  }
-  return out.replace(/,(\s*[}\]])/g, "$1")
 }
 
 function serializeValue(value: string | number | boolean): string {
@@ -331,7 +290,7 @@ function detectIndent(source: string): string {
 
 function validateJsonc(text: string, key: string): void {
   try {
-    JSON.parse(stripJsonc(text)) as Record<string, unknown>
+    JSON.parse(stripJsoncCommentsAndTrailingCommas(text)) as Record<string, unknown>
   } catch (err) {
     throw new PatchError(`patching "${key}" produced invalid JSONC: ${(err as Error).message}`)
   }

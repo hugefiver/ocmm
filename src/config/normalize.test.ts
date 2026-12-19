@@ -115,7 +115,6 @@ test("direct canonical models suppress aliases and keep entry fields local", () 
       ],
     },
     {
-      selfName: "source",
       resolveAlias: () => {
         aliasCalls++
         return normalizeShorthand({ model: "legacy/target" })
@@ -158,71 +157,6 @@ test("normalizeDirectRequirement maps legacy fallback fields and ignores a bare 
     thinking: { type: "enabled", budgetTokens: 4_096 },
   })
   assert.equal(normalizeDirectRequirement({ alias: "reviewer" }), undefined)
-})
-
-test("normalizeShorthand resolves alias target requirement", () => {
-  const target = { model: "openai/gpt-5.5", variant: "high" as const }
-  const aliasEntry = { alias: "reviewer" }
-  const resolveAlias = (name: string) =>
-    name === "reviewer" ? normalizeShorthand(target) : undefined
-  const result = normalizeShorthand(aliasEntry, { resolveAlias, selfName: "oracle" })
-  assert.ok(result?.requirement)
-  assert.equal(result.requirement!.fallbackChain[0]!.model, "gpt-5.5")
-})
-
-test("normalizeShorthand applies source alias intensity over target requirement defaults", () => {
-  const target = {
-    requirement: {
-      fallbackChain: [{ providers: ["openai"], model: "gpt-6-astra", reasoning: "max" as const }],
-      reasoning: "xhigh" as const,
-    },
-  }
-  const resolveAlias = (name: string) => name === "reviewer" ? normalizeShorthand(target) : undefined
-
-  const variant = normalizeShorthand(
-    { alias: "reviewer", variant: "high" },
-    { resolveAlias, selfName: "source-variant" },
-  )
-  assert.equal(variant?.requirement?.variant, "high")
-  assert.equal(variant?.requirement?.reasoning, undefined)
-  assert.equal(variant?.requirement?.fallbackChain[0]?.reasoning, "max")
-
-  const reasoning = normalizeShorthand(
-    { alias: "reviewer", variant: "high", reasoning: "none" },
-    { resolveAlias, selfName: "source-reasoning" },
-  )
-  assert.equal(reasoning?.requirement?.reasoning, "off")
-  assert.equal(reasoning?.requirement?.variant, undefined)
-})
-
-test("normalizeShorthand direct config overrides alias", () => {
-  const aliasEntry = { alias: "reviewer", model: "zhipu/glm-5.1" }
-  const resolveAlias = (name: string) =>
-    name === "reviewer" ? normalizeShorthand({ model: "openai/gpt-5.5" }) : undefined
-  const result = normalizeShorthand(aliasEntry, { resolveAlias, selfName: "oracle" })
-  assert.equal(result!.requirement!.fallbackChain[0]!.model, "glm-5.1")
-})
-
-test("normalizeShorthand detects circular alias", () => {
-  const resolveAlias = (name: string) =>
-    name === "a" ? normalizeShorthand({ alias: "b" }, { resolveAlias, selfName: "a", visited: new Set(["self", "a"]) }) as never
-      : name === "b" ? normalizeShorthand({ alias: "a" }, { resolveAlias, selfName: "b", visited: new Set(["self", "a", "b"]) }) as never
-        : undefined
-  assert.throws(
-    () => normalizeShorthand({ alias: "a" }, { resolveAlias, selfName: "self", visited: new Set(["self"]) }),
-    /circular alias/i,
-  )
-})
-
-test("normalizeShorthand transitive alias A->B->C", () => {
-  const resolveAlias = (name: string) => {
-    if (name === "a") return normalizeShorthand({ alias: "b" }, { resolveAlias, selfName: "a", visited: new Set(["self", "a"]) })
-    if (name === "b") return normalizeShorthand({ alias: "c" }, { resolveAlias, selfName: "b", visited: new Set(["self", "a", "b"]) })
-    if (name === "c") return normalizeShorthand({ model: "zhipu/glm-5.1" })
-    return undefined
-  }
-  const result = normalizeShorthand({ alias: "a" }, { resolveAlias, selfName: "self", visited: new Set(["self"]) })
-  assert.equal(result!.requirement!.fallbackChain[0]!.model, "glm-5.1")
 })
 
 test("normalization handles canonical fields, aliases, suffixes, and max ambiguity", () => {

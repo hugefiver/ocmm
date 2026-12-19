@@ -393,11 +393,6 @@ export const LogicalTierVariantsSchema = z
 export type LogicalTierVariantOverride = z.infer<typeof LogicalTierVariantOverrideSchema>
 export type LogicalTierVariants = z.infer<typeof LogicalTierVariantsSchema>
 
-export const ReviewVariantOverrideSchema = LogicalTierVariantOverrideSchema
-export const ReviewVariantsSchema = LogicalTierVariantsSchema
-export type ReviewVariantOverride = LogicalTierVariantOverride
-export type ReviewVariants = LogicalTierVariants
-
 export const AgentEntrySchema = z.object({
   ...ShorthandFields,
   ...AgentOverrideFields,

@@ -8,128 +8,84 @@ import {
   CategoryEntrySchema,
   defaultConfig,
   FallbackEntrySchema,
+  LogicalTierVariantOverrideSchema,
   ModelRequirementSchema,
   OcmmConfigSchema,
-  ReviewVariantOverrideSchema,
   SkillSourceEntrySchema,
   Subagent429ConfigSchema,
 } from "./schema.ts"
 import { tolerantParse } from "./tolerant-parse.ts"
 
-test("Subagent429ConfigSchema applies defaults", () => {
-  assert.deepEqual(Subagent429ConfigSchema.parse({}), {
+test("defaultConfig applies runtime, history cache, fast model, and hook defaults", () => {
+  const defaults = defaultConfig()
+  assert.deepEqual(defaults.runtimeFallback.subagent429, {
     enabled: true,
     maxRetries: 5,
     providerScopes: {},
   })
-})
-
-test("defaultConfig applies subagent429 defaults", () => {
-  assert.deepEqual(defaultConfig().runtimeFallback.subagent429, {
-    enabled: true,
-    maxRetries: 5,
-    providerScopes: {},
-  })
-})
-
-test("runtime fallback defaults include 402 and user status arrays replace them", () => {
-  assert.deepEqual(defaultConfig().runtimeFallback.retryOnStatusCodes, [402, 429, 500, 502, 503, 504])
+  assert.deepEqual(Subagent429ConfigSchema.parse({}), defaults.runtimeFallback.subagent429)
+  assert.deepEqual(defaults.runtimeFallback.retryOnStatusCodes, [402, 429, 500, 502, 503, 504])
   assert.deepEqual(
     OcmmConfigSchema.parse({ runtimeFallback: { retryOnStatusCodes: [400] } }).runtimeFallback.retryOnStatusCodes,
     [400],
   )
-})
-
-test("history cache mitigation applies root and profile defaults", () => {
-  assert.deepEqual(defaultConfig().historyCacheMitigation, {
+  assert.deepEqual(defaults.historyCacheMitigation, {
     enabled: false,
     models: ["gpt-5.6-sol"],
     maxToolOutputChars: 16000,
     preserveRecentToolResults: 24,
   })
-  assert.deepEqual(OcmmConfigSchema.parse({ profiles: { tuned: { historyCacheMitigation: { enabled: false } } } }).profiles.tuned?.historyCacheMitigation, {
-    enabled: false,
-  })
-})
-
-test("history cache mitigation validates bounds", () => {
-  assert.equal(OcmmConfigSchema.safeParse({ disabledHooks: ["history-cache-mitigation"] }).success, true)
-  assert.equal(OcmmConfigSchema.safeParse({ historyCacheMitigation: { maxToolOutputChars: 999 } }).success, false)
-  assert.equal(OcmmConfigSchema.safeParse({ historyCacheMitigation: { preserveRecentToolResults: -1 } }).success, false)
-  assert.equal(OcmmConfigSchema.safeParse({ historyCacheMitigation: { models: [""] } }).success, false)
-})
-
-test("fast model policy applies root defaults", () => {
-  assert.deepEqual(OcmmConfigSchema.parse({}).fastModels, {
+  assert.deepEqual(defaults.fastModels, {
     defaultRules: false,
     providers: [],
     mappings: {},
     rules: [],
   })
+  assert.equal(defaults.disabledHooks.includes("subagent-interruption-recovery"), false)
+  assert.deepEqual(
+    OcmmConfigSchema.parse({ disabledHooks: ["subagent-interruption-recovery"] }).disabledHooks,
+    ["subagent-interruption-recovery"],
+  )
 })
 
-test("fast model policy validates root provider mappings and structured rules", () => {
+test("history cache mitigation validates bounds and preserves partial profile overrides", () => {
   assert.deepEqual(
-    OcmmConfigSchema.parse({
-      fastModels: {
-        providers: ["openai"],
-        mappings: {
-          "openai/gpt-5.6-sol": "gpt-5.6-sol-fast",
-          "openai/gpt-5.6-codex": "openai/gpt-5.6-codex-fast",
-        },
-      },
-    }).fastModels,
-    {
-      defaultRules: false,
-      providers: ["openai"],
-      mappings: {
-        "openai/gpt-5.6-sol": "gpt-5.6-sol-fast",
-        "openai/gpt-5.6-codex": "openai/gpt-5.6-codex-fast",
-      },
-      rules: [],
-    },
+    OcmmConfigSchema.parse({ profiles: { tuned: { historyCacheMitigation: { enabled: false } } } })
+      .profiles.tuned?.historyCacheMitigation,
+    { enabled: false },
   )
+  assert.equal(OcmmConfigSchema.safeParse({ disabledHooks: ["history-cache-mitigation"] }).success, true)
+  for (const historyCacheMitigation of [
+    { maxToolOutputChars: 999 },
+    { preserveRecentToolResults: -1 },
+    { models: [""] },
+  ]) {
+    assert.equal(OcmmConfigSchema.safeParse({ historyCacheMitigation }).success, false, JSON.stringify(historyCacheMitigation))
+  }
+})
 
+test("fast model policy parses root mappings and rules and rejects invalid shapes", () => {
+  const mappings = {
+    "openai/gpt-5.6-sol": "gpt-5.6-sol-fast",
+    "openai/gpt-5.6-codex": "openai/gpt-5.6-codex-fast",
+  }
+  const rules = [{
+    match: { provider: "openai", model: "gpt-5.6.*", sdk: "openai-compatible" },
+    options: {
+      reasoning: { effort: "minimal", budget: 128 },
+      fallback: ["gpt-5.6-mini", { retry: false }],
+      temperature: 0.2,
+      enabled: true,
+      label: "fast",
+      nullable: null,
+    },
+  }]
   assert.deepEqual(
-    OcmmConfigSchema.parse({
-      fastModels: {
-        rules: [
-          {
-            match: {
-              provider: "openai",
-              model: "gpt-5.6.*",
-              sdk: "openai-compatible",
-            },
-            options: {
-              reasoning: { effort: "minimal", budget: 128 },
-              fallback: ["gpt-5.6-mini", { retry: false }],
-              temperature: 0.2,
-              enabled: true,
-              label: "fast",
-              nullable: null,
-            },
-          },
-        ],
-      },
-    }).fastModels.rules,
-    [
-      {
-        match: {
-          provider: "openai",
-          model: "gpt-5.6.*",
-          sdk: "openai-compatible",
-        },
-        options: {
-          reasoning: { effort: "minimal", budget: 128 },
-          fallback: ["gpt-5.6-mini", { retry: false }],
-          temperature: 0.2,
-          enabled: true,
-          label: "fast",
-          nullable: null,
-        },
-      },
-    ],
+    OcmmConfigSchema.parse({ fastModels: { providers: ["openai"], mappings, rules } }).fastModels,
+    { defaultRules: false, providers: ["openai"], mappings, rules },
   )
+  assert.equal(OcmmConfigSchema.parse({ fastModels: { defaultRules: true } }).fastModels.defaultRules, true)
+  assert.equal(OcmmConfigSchema.parse({ fastModels: { defaultRules: false } }).fastModels.defaultRules, false)
 
   for (const fastModels of [
     { defaultRules: 0 },
@@ -157,9 +113,6 @@ test("fast model policy validates root provider mappings and structured rules", 
   ]) {
     assert.equal(OcmmConfigSchema.safeParse({ fastModels }).success, false, JSON.stringify(fastModels))
   }
-
-  assert.equal(OcmmConfigSchema.parse({ fastModels: { defaultRules: true } }).fastModels.defaultRules, true)
-  assert.equal(OcmmConfigSchema.parse({ fastModels: { defaultRules: false } }).fastModels.defaultRules, false)
 })
 
 test("fast model policy profile form is strict and partial without child defaults", () => {
@@ -168,15 +121,8 @@ test("fast model policy profile form is strict and partial without child default
       fast: {
         fastModels: {
           defaultRules: true,
-          mappings: {
-            "openai/gpt-5.6-sol": "openai/gpt-5.6-flash",
-          },
-          rules: [
-            {
-              match: { model: "gpt-5.6.*" },
-              options: { reasoning: { effort: "minimal" } },
-            },
-          ],
+          mappings: { "openai/gpt-5.6-sol": "openai/gpt-5.6-flash" },
+          rules: [{ match: { model: "gpt-5.6.*" }, options: { reasoning: { effort: "minimal" } } }],
         },
       },
       empty: {},
@@ -186,71 +132,38 @@ test("fast model policy profile form is strict and partial without child default
 
   assert.deepEqual(parsed.profiles.fast?.fastModels, {
     defaultRules: true,
-    mappings: {
-      "openai/gpt-5.6-sol": "openai/gpt-5.6-flash",
-    },
-    rules: [
-      {
-        match: { model: "gpt-5.6.*" },
-        options: { reasoning: { effort: "minimal" } },
-      },
-    ],
+    mappings: { "openai/gpt-5.6-sol": "openai/gpt-5.6-flash" },
+    rules: [{ match: { model: "gpt-5.6.*" }, options: { reasoning: { effort: "minimal" } } }],
   })
   assert.equal("providers" in (parsed.profiles.fast?.fastModels ?? {}), false)
   assert.equal("fastModels" in (parsed.profiles.empty ?? {}), false)
   assert.deepEqual(parsed.profiles.emptyFastModels?.fastModels, {})
   assert.deepEqual(parsed.profiles.fast?.disabledHooks, ["directory-readme-injector"])
 
-  assert.equal(
-    OcmmConfigSchema.safeParse({
-      profiles: {
-        bad: {
-          fastModels: {
-            providers: [],
-            mappings: {},
-            extra: true,
-          },
-        },
-      },
-    }).success,
-    false,
-  )
-
-  assert.equal(
-    OcmmConfigSchema.safeParse({
-      profiles: {
-        bad: {
-          fastModels: {
-            providers: [""],
-          },
-        },
-      },
-    }).success,
-    false,
-  )
+  for (const fastModels of [
+    { providers: [], mappings: {}, extra: true },
+    { providers: [""] },
+  ]) {
+    assert.equal(
+      OcmmConfigSchema.safeParse({ profiles: { bad: { fastModels } } }).success,
+      false,
+      JSON.stringify(fastModels),
+    )
+  }
 })
 
-test("Subagent429ConfigSchema accepts zero retries and model/provider scopes", () => {
+test("Subagent429ConfigSchema validates retry counts and provider scopes", () => {
   assert.deepEqual(
     Subagent429ConfigSchema.parse({
       maxRetries: 0,
-      providerScopes: {
-        openai: "model",
-        anthropic: "provider",
-      },
+      providerScopes: { openai: "model", anthropic: "provider" },
     }),
     {
       enabled: true,
       maxRetries: 0,
-      providerScopes: {
-        openai: "model",
-        anthropic: "provider",
-      },
+      providerScopes: { openai: "model", anthropic: "provider" },
     },
   )
-})
-
-test("Subagent429ConfigSchema rejects invalid declared values", () => {
   for (const input of [
     { maxRetries: -1 },
     { maxRetries: 1.5 },
@@ -260,33 +173,28 @@ test("Subagent429ConfigSchema rejects invalid declared values", () => {
   }
 })
 
-test("tolerantParse preserves a skill source when an invalid union branch field can use a default", () => {
-  const result = tolerantParse(SkillSourceEntrySchema, {
-    path: "./kept",
-    recursive: "bad",
-  })
-  assert.equal(result.success, true)
-  assert.deepEqual(result.success && result.data, {
-    path: "./kept",
-    recursive: true,
-  })
-})
+test("tolerantParse repairs invalid union fields without discarding valid fields", () => {
+  const skill = tolerantParse(SkillSourceEntrySchema, { path: "./kept", recursive: "bad" })
+  assert.equal(skill.success, true)
+  assert.deepEqual(skill.success && skill.data, { path: "./kept", recursive: true })
 
-test("tolerantParse preserves a logical tier model when its union variant is invalid", () => {
-  const result = tolerantParse(ReviewVariantOverrideSchema, {
-    model: "override/model",
-    variant: "bad",
-  })
-  assert.equal(result.success, true)
-  assert.deepEqual(result.success && result.data, { model: "override/model" })
-})
+  const tier = tolerantParse(LogicalTierVariantOverrideSchema, { model: "override/model", variant: "bad" })
+  assert.equal(tier.success, true)
+  assert.deepEqual(tier.success && tier.data, { model: "override/model" })
 
-test("tolerantParse preserves an agent fallback entry when its union object has an invalid field", () => {
-  const result = tolerantParse(AgentEntrySchema, {
+  const fallback = tolerantParse(AgentEntrySchema, {
     fallbackModels: [{ providers: ["openai"], model: "gpt-5.6", temperature: "bad" }],
   })
-  assert.equal(result.success, true)
-  assert.deepEqual(result.success && result.data.fallbackModels, [{ providers: ["openai"], model: "gpt-5.6" }])
+  assert.equal(fallback.success, true)
+  assert.deepEqual(fallback.success && fallback.data.fallbackModels, [{ providers: ["openai"], model: "gpt-5.6" }])
+
+  const reasoning = tolerantParse(AgentEntrySchema, {
+    model: "openai/gpt-5.6-sol",
+    reasoning: "extreme",
+    variant: "high",
+  })
+  assert.equal(reasoning.success, true)
+  assert.deepEqual(reasoning.success && reasoning.data, { model: "openai/gpt-5.6-sol", variant: "high" })
 })
 
 test("canonical reasoning is accepted at every declared configuration boundary", () => {
@@ -313,7 +221,7 @@ test("canonical reasoning is accepted at every declared configuration boundary",
   }
 })
 
-test("canonical models accept mixed string and object entries on agents and categories", () => {
+test("canonical models accept mixed entries and strip unknown object fields", () => {
   const models = [
     "openai/gpt-5.6-sol",
     {
@@ -327,25 +235,20 @@ test("canonical models accept mixed string and object entries on agents and cate
 
   assert.deepEqual(AgentEntrySchema.parse({ models }).models, models)
   assert.deepEqual(CategoryEntrySchema.parse({ models }).models, models)
+  assert.deepEqual(
+    CanonicalModelEntryObjectSchema.parse({
+      model: "openai/gpt-5.6-sol",
+      provider_options: { cache_control: "ephemeral" },
+      ignored: true,
+    }),
+    { model: "openai/gpt-5.6-sol" },
+  )
 })
 
-test("canonical model entries strip provider options and other unknown fields", () => {
-  const parsed = CanonicalModelEntryObjectSchema.parse({
-    model: "openai/gpt-5.6-sol",
-    provider_options: { cache_control: "ephemeral" },
-    ignored: true,
-  })
-
-  assert.deepEqual(parsed, { model: "openai/gpt-5.6-sol" })
-  assert.equal("provider_options" in parsed, false)
-  assert.equal("ignored" in parsed, false)
-})
-
-test("canonical model entries reject invalid arrays and field values", () => {
+test("canonical models reject empty arrays and invalid entries", () => {
   for (const schema of [AgentEntrySchema, CategoryEntrySchema]) {
     assert.equal(schema.safeParse({ models: [] }).success, false)
   }
-
   for (const entry of [
     "",
     { model: "" },
@@ -365,45 +268,23 @@ test("canonical model entries reject invalid arrays and field values", () => {
 test("MCP local server config accepts cwd", () => {
   const cwd = "C:/project"
   const parsed = OcmmConfigSchema.parse({
-    mcp: {
-      servers: {
-        lsp: { type: "local", command: "ocmm-lsp", args: ["mcp"], cwd },
-      },
-    },
+    mcp: { servers: { lsp: { type: "local", command: "ocmm-lsp", args: ["mcp"], cwd } } },
   })
-
   assert.equal(parsed.mcp.servers.lsp?.type, "local")
   assert.equal(parsed.mcp.servers.lsp?.type === "local" ? parsed.mcp.servers.lsp.cwd : undefined, cwd)
-})
-
-test("invalid canonical reasoning is pruned while valid siblings survive tolerant parsing", () => {
-  const result = tolerantParse(AgentEntrySchema, {
-    model: "openai/gpt-5.6-sol",
-    reasoning: "extreme",
-    variant: "high",
-  })
-  assert.equal(result.success, true)
-  assert.deepEqual(result.success && result.data, {
-    model: "openai/gpt-5.6-sol",
-    variant: "high",
-  })
 })
 
 test("logical tier variants accept canonical review and planning roles", () => {
   const parsed = OcmmConfigSchema.parse({
     agents: {
-      oracle: {
-        variants: {
-          high: "max",
-        },
-      },
+      oracle: { variants: { high: "max" } },
       reviewer: { variants: { low: "low" } },
       planner: { variants: { low: { model: "openai/gpt-5.5", variant: "high" }, high: "max" } },
-      "plan-critic": {
-        variants: { low: { model: "openai/gpt-5.5", variant: "low" }, max: "max" },
-      },
+      "plan-critic": { variants: { low: { model: "openai/gpt-5.5", variant: "low" }, max: "max" } },
     },
   })
+  assert.equal(parsed.agents?.oracle?.variants?.high, "max")
+  assert.equal(parsed.agents?.reviewer?.variants?.low, "low")
   assert.equal(parsed.agents?.planner?.variants?.high, "max")
   assert.deepEqual(parsed.agents?.["plan-critic"]?.variants?.low, {
     model: "openai/gpt-5.5",
@@ -411,7 +292,7 @@ test("logical tier variants accept canonical review and planning roles", () => {
   })
 })
 
-test("logical tier variants reject noncanonical and ineligible agent entries", () => {
+test("direct schema rejects noncanonical tier keys and invalid variant overrides", () => {
   for (const agents of [
     { builder: { variants: { high: "max" } } },
     { "planner-low": { model: "openai/gpt-5.6-sol" } },
@@ -426,19 +307,22 @@ test("logical tier variants reject noncanonical and ineligible agent entries", (
     { oracle: { model: "openai/gpt-5.6-terra", variants: { high: {} } } },
     { oracle: { model: "openai/gpt-5.6-terra", variants: { normal: "high" } } },
     { oracle: { model: "openai/gpt-5.6-terra", variants: { high: { model: "x/y", extra: true } } } },
+    { "oracle-high": { model: "openai/gpt-5.6-sol" } },
+    { "oracle-2": { model: "openai/gpt-5.6-sol" } },
+    { "oracle-10th": { model: "openai/gpt-5.6-sol" } },
+    { "oracle-2nd-high": { model: "openai/gpt-5.6-sol" } },
+    { "reviewer-2nd": { model: "openai/gpt-5.6-sol" } },
+    { "reviewer-high": { model: "openai/gpt-5.6-sol" } },
+    { "oracle-second": { model: "openai/gpt-5.6-sol" } },
   ]) {
     assert.equal(OcmmConfigSchema.safeParse({ agents }).success, false, JSON.stringify(agents))
   }
+  assert.equal(OcmmConfigSchema.safeParse({ agents: { "oracle-9th": { model: "openai/gpt-5.6-sol" } } }).success, true)
 })
 
 test("direct schema rejects invalid ordinary agent fields while tolerant parsing preserves siblings", () => {
   const input = {
-    agents: {
-      orchestrator: {
-        model: "openai/gpt-5.6-terra",
-        temperature: 3,
-      },
-    },
+    agents: { orchestrator: { model: "openai/gpt-5.6-terra", temperature: 3 } },
   }
   assert.equal(OcmmConfigSchema.safeParse(input).success, false)
 
@@ -448,16 +332,8 @@ test("direct schema rejects invalid ordinary agent fields while tolerant parsing
   assert.equal(result.success && result.data.agents?.orchestrator?.temperature, undefined)
 })
 
-test("direct schema rejects non-canonical reserved review keys", () => {
-  for (const name of ["oracle-high", "oracle-2", "oracle-10th", "oracle-2nd-high", "reviewer-2nd", "reviewer-high", "oracle-second"]) {
-    const result = OcmmConfigSchema.safeParse({ agents: { [name]: { model: "openai/gpt-5.6-sol" } } })
-    assert.equal(result.success, false, `${name}: rejected`)
-  }
-  assert.equal(OcmmConfigSchema.safeParse({ agents: { "oracle-9th": { model: "openai/gpt-5.6-sol" } } }).success, true)
-})
-
 test("direct schema rejects later Oracle slots without a resolved normal requirement", () => {
-  const rejected = [
+  for (const agents of [
     { "oracle-3rd": { variants: { high: "max" } } },
     { "oracle-4th": { description: "metadata only" } },
     { "oracle-5th": { alias: "missing-model" } },
@@ -469,10 +345,8 @@ test("direct schema rejects later Oracle slots without a resolved normal require
       "alias-a": { alias: "alias-b" },
       "alias-b": { alias: "alias-a" },
     },
-  ]
-  for (const agents of rejected) {
-    const result = OcmmConfigSchema.safeParse({ agents })
-    assert.equal(result.success, false, `rejected: ${JSON.stringify(agents)}`)
+  ]) {
+    assert.equal(OcmmConfigSchema.safeParse({ agents }).success, false, `rejected: ${JSON.stringify(agents)}`)
   }
 
   for (const agents of [
@@ -488,26 +362,11 @@ test("direct schema rejects later Oracle slots without a resolved normal require
     assert.equal(OcmmConfigSchema.safeParse({ agents }).success, true, JSON.stringify(agents))
   }
 
-  assert.equal(OcmmConfigSchema.safeParse({
-    agents: { oracle: {}, "oracle-2nd": {}, reviewer: {} },
-  }).success, true, "builtin review slots keep their default normal requirements")
-})
-
-test("direct schema defers valid qualified aliases for later Oracle slots", () => {
-  const result = OcmmConfigSchema.safeParse({
-    agents: {
-      "oracle-3rd": { alias: "precision:reviewer" },
-    },
-    profiles: {
-      precision: {
-        agents: {
-          reviewer: { model: "openai/TARGET" },
-        },
-      },
-    },
-  })
-
-  assert.equal(result.success, true)
+  assert.equal(
+    OcmmConfigSchema.safeParse({ agents: { oracle: {}, "oracle-2nd": {}, reviewer: {} } }).success,
+    true,
+    "builtin review slots keep their default normal requirements",
+  )
 })
 
 test("direct schema treats colon aliases as opaque and defers them for later Oracle slots", () => {
@@ -524,11 +383,17 @@ test("direct schema treats colon aliases as opaque and defers them for later Ora
     assert.equal(result.success && result.data.agents?.source?.alias, alias)
   }
 
-  const laterOracle = OcmmConfigSchema.safeParse({
-    agents: { "oracle-3rd": { alias: "precision:" } },
-  })
-  assert.equal(laterOracle.success, true)
-  assert.equal(laterOracle.success && laterOracle.data.agents?.["oracle-3rd"]?.alias, "precision:")
+  for (const config of [
+    {
+      agents: { "oracle-3rd": { alias: "precision:reviewer" } },
+      profiles: { precision: { agents: { reviewer: { model: "openai/TARGET" } } } },
+    },
+    { agents: { "oracle-3rd": { alias: "precision:" } } },
+  ]) {
+    const result = OcmmConfigSchema.safeParse(config)
+    assert.equal(result.success, true)
+    assert.equal(result.success && result.data.agents?.["oracle-3rd"]?.alias, config.agents["oracle-3rd"].alias)
+  }
 })
 
 test("direct schema rejects invalid review-agent entries in profiles", () => {
@@ -547,23 +412,24 @@ test("direct schema rejects invalid review-agent entries in profiles", () => {
   assert.equal(result.success, false)
 })
 
-test("unknown top-level keys and unknown agent fields are stripped (tolerant)", () => {
+test("schema strips unknown fields and nested profile controls", () => {
   const result = OcmmConfigSchema.safeParse({
-    // Unknown top-level key - should be stripped, not fail.
     futureField: { anything: true },
-    // Unknown agent entry field - should be stripped, not fail.
     agents: {
       orchestrator: { model: "hoo/glm-5.2", mysteryOption: 42 } as Record<string, unknown>,
+    },
+    profiles: {
+      bad: {
+        profiles: { nested: {} },
+        activeProfile: "nested",
+      },
     },
   })
   assert.equal(result.success, true)
   assert.equal(result.data.agents?.orchestrator?.model, "hoo/glm-5.2")
-  assert.ok(!("mysteryOption" in (result.data.agents?.orchestrator ?? {})), "unknown field stripped")
-})
-
-test("subagent-interruption-recovery is a valid default-enabled hook", () => {
-  const defaults = defaultConfig()
-  assert.equal(defaults.disabledHooks.includes("subagent-interruption-recovery"), false)
-  const disabled = OcmmConfigSchema.parse({ disabledHooks: ["subagent-interruption-recovery"] })
-  assert.deepEqual(disabled.disabledHooks, ["subagent-interruption-recovery"])
+  assert.equal("mysteryOption" in (result.data.agents?.orchestrator ?? {}), false)
+  const badProfile = result.data.profiles.bad as Record<string, unknown> | undefined
+  assert.ok(badProfile)
+  assert.equal("profiles" in badProfile, false)
+  assert.equal("activeProfile" in badProfile, false)
 })

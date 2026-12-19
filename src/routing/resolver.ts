@@ -7,7 +7,7 @@ import { parseReviewAgentName } from "../review-agents/names.ts"
 import { expandedPlanningAgentMap } from "../planning-agents/profiles.ts"
 import { parsePlanningAgentName } from "../planning-agents/names.ts"
 import type { AgentEntry, CategoryEntry } from "../config/schema.ts"
-import type { FallbackEntry, ModelRequirement, Reasoning, RequirementSource, Variant } from "../shared/types.ts"
+import { KNOWN_VARIANTS, type FallbackEntry, type ModelRequirement, type Reasoning, type RequirementSource, type Variant } from "../shared/types.ts"
 
 export type EffectiveRequirementOverride = {
   requirement: ModelRequirement
@@ -36,18 +36,6 @@ type EffectiveIntent = {
   reasoning?: Reasoning
   variant?: Variant
 }
-
-const VARIANT_SET = new Set<Variant>([
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-  "minimal",
-  "none",
-  "auto",
-  "thinking",
-])
 
 const AGENT_ALIASES = new Map([
   ["explore", "code-search"],
@@ -121,7 +109,7 @@ function effectiveIntent(entry: FallbackEntry, requirement: ModelRequirement): E
 }
 
 function isValidVariant(v: string): v is Variant {
-  return VARIANT_SET.has(v as Variant)
+  return KNOWN_VARIANTS.has(v as Variant)
 }
 
 function userAgentRequirementWithAlias(

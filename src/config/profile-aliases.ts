@@ -1,4 +1,4 @@
-import type { FallbackEntry, ModelRequirement } from "../shared/types.ts"
+import { cloneModelRequirement, type ModelRequirement } from "../shared/types.ts"
 import { isPlainObject, mergeProfileOverlay } from "./merge.ts"
 import { applyAliasRequirementIntensity, normalizeDirectRequirement } from "./normalize.ts"
 import type { ProfileDescriptorMap } from "./profile-types.ts"
@@ -22,22 +22,6 @@ export function parseQualifiedAgentAlias(alias: string): QualifiedAgentAlias | n
     throw new Error(`invalid-qualified-alias: ${alias}`)
   }
   return { profile, agent }
-}
-
-function cloneFallbackEntry(entry: FallbackEntry): FallbackEntry {
-  return {
-    ...entry,
-    providers: [...entry.providers],
-    ...(entry.thinking ? { thinking: { ...entry.thinking } } : {}),
-  }
-}
-
-function cloneRequirement(requirement: ModelRequirement): ModelRequirement {
-  return {
-    ...requirement,
-    fallbackChain: requirement.fallbackChain.map(cloneFallbackEntry),
-    ...(requirement.requiresProvider ? { requiresProvider: [...requirement.requiresProvider] } : {}),
-  }
 }
 
 function scopedAgentKey(node: ScopedAgent): string {
@@ -122,7 +106,7 @@ export function materializeQualifiedAgentAliases(args: {
       }
 
       const direct = normalizeDirectRequirement(entry)
-      if (direct) return cloneRequirement(direct)
+       if (direct) return cloneModelRequirement(direct)
 
       const alias = entry.alias
       if (!alias) {

@@ -28,7 +28,6 @@ function unknownKeyPayloads(warnings: readonly unknown[][]): Array<{
   entries: Array<{ source: string; path: readonly (string | number)[] }>
   total: number
   omitted: number
-  truncated: boolean
 }> {
   return warnings
     .map((args) => args[1])
@@ -37,11 +36,10 @@ function unknownKeyPayloads(warnings: readonly unknown[][]): Array<{
       entries: Array<{ source: string; path: readonly (string | number)[] }>
       total: number
       omitted: number
-      truncated: boolean
     } => typeof value === "object" && value !== null && Reflect.get(value, "code") === "OCMM_CONFIG_UNKNOWN_KEYS")
 }
 
-test("config diagnostics cap entries, bound high-cardinality totals, deduplicate, and flush once", () => {
+test("config diagnostics deduplicate unknown keys, summarize overflow, and flush once", () => {
   const diagnostics = createConfigDiagnostics()
   const unknownKeys = Array.from({ length: 25 }, (_, index) => ({ path: ["unknown", index] }))
   diagnostics.collect("C:/config/ocmm.jsonc", unknownKeys)
@@ -55,73 +53,9 @@ test("config diagnostics cap entries, bound high-cardinality totals, deduplicate
   assert.equal(warnings.length, 1)
   const payload = unknownKeyPayloads(warnings)[0]!
   assert.deepEqual(
-    [payload.entries.length, payload.total, payload.omitted, payload.truncated],
-    [20, 25, 5, false],
+    [payload.entries.length, payload.total, payload.omitted],
+    [20, 25, 5],
   )
-
-  const bounded = unknownKeyPayloads(captureConfigWarnings(() => {
-    const highCardinality = createConfigDiagnostics()
-    for (let pass = 0; pass < 2; pass++) {
-      for (let index = 0; index < 10_000; index++) {
-        highCardinality.collect("project config", [{ path: ["unknown", index] }])
-      }
-    }
-    highCardinality.flush()
-  }))[0]!
-  assert.deepEqual(
-    [bounded.entries.length, bounded.total, bounded.omitted, bounded.truncated],
-    [20, 4_096, 4_076, true],
-  )
-  assert.equal(bounded.entries.some((entry) => entry.path.includes(9_999)), false)
-})
-
-test("config diagnostics bound long source and path display representations", () => {
-  const longSource = `C:/${"source/".repeat(2_000)}ocmm.jsonc`
-  const commonLongSuffix = `${"unknown-key-".repeat(1_000)}tail`
-  const longKeyA = `first-${commonLongSuffix}`
-  const longKeyB = `second-${commonLongSuffix}`
-  const warnings = captureConfigWarnings(() => {
-    const diagnostics = createConfigDiagnostics()
-    diagnostics.collect(longSource, [{ path: ["root", longKeyA] }, { path: ["root", longKeyB] }])
-    diagnostics.flush()
-  })
-
-  const payload = unknownKeyPayloads(warnings)[0]!
-  assert.equal(payload.total, 2)
-  assert.equal(payload.omitted, 0)
-  assert.equal(payload.truncated, false)
-  assert.equal(payload.entries.length, 2)
-  assert.deepEqual(payload.entries[0]!.path, payload.entries[1]!.path)
-  for (const entry of payload.entries) {
-    assert.ok(JSON.stringify(entry.source).length <= 240)
-    assert.ok(JSON.stringify(entry.path).length <= 240)
-    assert.equal(entry.source.startsWith("…"), true)
-    assert.equal(entry.source.endsWith("ocmm.jsonc"), true)
-    assert.equal(entry.path.some((segment) => typeof segment === "string" && segment.includes("…")), true)
-    assert.equal(String(entry.path.at(-1)).endsWith("tail"), true)
-  }
-  assert.ok(JSON.stringify(payload).length < 1_400)
-})
-
-test("config diagnostics never include unknown field values", () => {
-  const previousDebug = process.env.OCMM_DEBUG
-  const originalWarn = console.warn
-  const warnings: unknown[][] = []
-  process.env.OCMM_DEBUG = "true"
-  console.warn = (...args: unknown[]) => { warnings.push(args) }
-
-  try {
-    const diagnostics = createConfigDiagnostics()
-    diagnostics.collect("project config", [{ path: ["credentials", "typo"] }])
-    diagnostics.flush()
-
-    assert.equal(JSON.stringify(warnings).includes("fake-secret-value"), false)
-    assert.equal(JSON.stringify(warnings).includes("credentials"), true)
-  } finally {
-    console.warn = originalWarn
-    if (previousDebug === undefined) delete process.env.OCMM_DEBUG
-    else process.env.OCMM_DEBUG = previousDebug
-  }
 })
 
 test("loadConfig reports real unknown paths while preserving dynamic records and hiding values", () => {

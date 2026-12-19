@@ -31,7 +31,7 @@ import { stripLeadingUtf8Bom } from "../shared/text.ts"
 import { createConfigDiagnostics, type ConfigDiagnostics } from "./diagnostics.ts"
 import { deepMerge, isPlainObject, mergeProfileOverlay } from "./merge.ts"
 import { materializeQualifiedAgentAliases } from "./profile-aliases.ts"
-import type { ProfileDescriptor, ProfileDescriptorError, ProfileDescriptorMap, ProfileSource } from "./profile-types.ts"
+import type { ProfileDescriptor, ProfileDescriptorError, ProfileSource } from "./profile-types.ts"
 import {
   assertSelectedReviewProfileCompatible,
   prepareConfigLayers,
@@ -43,7 +43,6 @@ import {
 export { deepMerge } from "./merge.ts"
 
 const FILE_BASENAMES = ["ocmm.jsonc", "ocmm.json"]
-const rawDirectoryProfileValues = new WeakMap<ProfileDescriptor, unknown>()
 const ProfileSelectionSchema = z.object({
   activeProfile: z.string().optional(),
 })
@@ -123,89 +122,13 @@ function locateFile(dir: string): string | null {
   return null
 }
 
-/**
- * Load profile entries from a directory of `<name>.jsonc` / `<name>.json` files.
- *
- * Each file is parsed (JSONC) and returned under its basename (extension
- * stripped) along with its absolute winning source path. Parse failures are
- * warned and skipped. `profiles` and `activeProfile` keys are defensively
- * stripped from each entry to prevent nested-profile leakage
- * (ProfileEntrySchema forbids them, but this function does not run schema
- * validation - the merge step would otherwise leak them).
- *
- * `.jsonc` is preferred when both `<name>.jsonc` and `<name>.json` exist.
- * Returns `{}` if the directory does not exist or is empty.
- */
-export type ProfileFileEntry = { source: string; value: unknown }
-
-export function loadProfileEntriesFromDir(dir: string): Record<string, ProfileFileEntry> {
-  let entries: string[]
-  try {
-    entries = readdirSync(dir)
-  } catch {
-    return {}
-  }
-  const out: Record<string, ProfileFileEntry> = {}
-  const seen = new Set<string>()
-  // Sort so .jsonc is processed after .json (later wins) for same basename.
-  const files = entries.filter((n) => n.endsWith(".jsonc") || n.endsWith(".json")).sort()
-  for (const name of files) {
-    const baseName = name.replace(/\.(jsonc|json)$/, "")
-    const ext = name.endsWith(".jsonc") ? "jsonc" : "json"
-    // If we already have a .jsonc version, skip .json.
-    if (ext === "json" && seen.has(baseName + ":jsonc")) continue
-    const path = resolve(join(dir, name))
-    const raw = readFileSync(path, "utf8")
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(stripJsoncCommentsAndTrailingCommas(raw))
-    } catch (err) {
-      log.warn(`failed to parse profile ${path}: ${(err as Error).message}`)
-      continue
-    }
-    if (!isPlainObject(parsed)) {
-      log.warn(`profile ${path} is not a JSON object; skipped`)
-      continue
-    }
-    // Defensive: strip forbidden keys.
-    const cleaned: Record<string, unknown> = { ...parsed }
-    let stripped = false
-    if ("profiles" in cleaned) {
-      delete cleaned.profiles
-      stripped = true
-    }
-    if ("activeProfile" in cleaned) {
-      delete cleaned.activeProfile
-      stripped = true
-    }
-    if (stripped) {
-      log.warn(`profile ${path} contained profiles/activeProfile; stripped`)
-    }
-    out[baseName] = { source: path, value: cleaned }
-    seen.add(baseName + ":" + ext)
-  }
-  return out
-}
-
-/**
- * Backward-compatible wrapper returning the profile value only.
- */
-export function loadProfilesFromDir(dir: string): Record<string, unknown> {
-  const entries = loadProfileEntriesFromDir(dir)
-  const out: Record<string, unknown> = {}
-  for (const [name, entry] of Object.entries(entries)) {
-    out[name] = entry.value
-  }
-  return out
-}
-
 export function loadProfileDescriptorsFromDir(
   dir: string,
   source: Exclude<ProfileSource, "inline">,
 ): Map<string, ProfileDescriptor> {
   const diagnostics = createConfigDiagnostics()
   try {
-    return loadProfileDescriptorsFromDirWithDiagnostics(dir, source, diagnostics)
+    return loadProfileDescriptorsFromDirWithDiagnostics(dir, source, diagnostics, () => {})
   } finally {
     diagnostics.flush()
   }
@@ -214,8 +137,9 @@ export function loadProfileDescriptorsFromDir(
 function loadProfileDescriptorsFromDirWithDiagnostics(
   dir: string,
   source: Exclude<ProfileSource, "inline">,
-  diagnostics: ConfigDiagnostics,
-): Map<string, ProfileDescriptor> {
+  diagnostics: ConfigDiagnostics | undefined,
+  warn: (message: string) => void,
+): Map<string, DirectoryProfileDescriptor> {
   let entries: string[]
   try {
     entries = readdirSync(dir)
@@ -233,16 +157,16 @@ function loadProfileDescriptorsFromDirWithDiagnostics(
     grouped.set(baseName, files)
   }
 
-  const descriptors = new Map<string, ProfileDescriptor>()
+  const descriptors = new Map<string, DirectoryProfileDescriptor>()
   for (const [name, files] of [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right))) {
     const fileName = files.jsonc ?? files.json
     if (!fileName) continue
     const path = resolve(join(dir, fileName))
-    const descriptor: ProfileDescriptor = { name, source, path }
+    const descriptor: DirectoryProfileDescriptor = { name, source, path }
     let parsed: unknown
     try {
       parsed = JSON.parse(stripJsoncCommentsAndTrailingCommas(readFileSync(path, "utf8")))
-      // Preparation and the pre-migration activation cache must share the same trusted contribution.
+      // Both descriptor views must retain the same trusted contribution.
       if (source === "project-directory") parsed = stripProjectMcpEnvAllowlist(parsed)
       descriptor.value = parsed
     } catch (err) {
@@ -251,36 +175,48 @@ function loadProfileDescriptorsFromDirWithDiagnostics(
       continue
     }
 
-    const prepared = prepareProfileDescriptorValue(name, path, parsed, diagnostics)
+    const prepared = prepareProfileDescriptorValue(name, path, parsed, diagnostics, warn)
     descriptor.value = prepared.value
+    descriptor.reviewProfile = prepared.profile
     if (prepared.error) descriptor.error = prepared.error
-    else rawDirectoryProfileValues.set(descriptor, parsed)
     descriptors.set(name, descriptor)
   }
   return descriptors
+}
+
+type DirectoryProfileDescriptor = ProfileDescriptor & {
+  reviewProfile?: PreparedReviewProfile
 }
 
 function prepareProfileDescriptorValue(
   name: string,
   source: string,
   value: unknown,
-  diagnostics: ConfigDiagnostics,
-): { value: unknown; error?: ProfileDescriptorError } {
+  diagnostics: ConfigDiagnostics | undefined,
+  warn: (message: string) => void,
+): { value: unknown; profile: PreparedReviewProfile; error?: ProfileDescriptorError } {
   const structuralError = profileDescriptorStructuralError(name, source, value)
-  if (structuralError) return { value, error: structuralError }
+  if (structuralError) {
+    return { value, profile: { name, source, value, origins: new Map() }, error: structuralError }
+  }
   let prepared: PreparedReviewProfile
   try {
-    prepared = prepareReviewProfile({ name, source, value }, () => {})
+    prepared = prepareReviewProfile({ name, source, value }, warn)
   } catch (err) {
-    return { value, error: { kind: "shape", message: (err as Error).message } }
+    return {
+      value,
+      profile: { name, source, value, origins: new Map() },
+      error: { kind: "shape", message: (err as Error).message },
+    }
   }
-  return sanitizeProfileDescriptorLayers(
+  const sanitized = sanitizeProfileDescriptorLayers(
     name,
     source,
     selectedProfileLayers([prepared], diagnostics),
     diagnostics,
     [{ source }],
   )
+  return { ...sanitized, profile: prepared }
 }
 
 function profileDescriptorStructuralError(
@@ -301,11 +237,11 @@ function sanitizeProfileDescriptorLayers(
   name: string,
   source: string,
   layers: readonly TolerantParseLayer[],
-  diagnostics: ConfigDiagnostics,
+  diagnostics: ConfigDiagnostics | undefined,
   diagnosticLayers: readonly DiagnosticLayer[],
 ): { value: unknown; error?: ProfileDescriptorError } {
   const result = tolerantParseLayers(ProfileEntrySchema, layers, mergeConfigLayers)
-  collectLayerDiagnostics(diagnostics, result.unknownKeys, diagnosticLayers)
+  if (diagnostics) collectLayerDiagnostics(diagnostics, result.unknownKeys, diagnosticLayers)
   if (result.success) return { value: mergeConfigLayers(result.layers) }
   return {
     value: mergeConfigLayers(layers),
@@ -381,18 +317,47 @@ function deriveActiveProfileFromRawLayers(rawLayers: readonly RawConfigLayer[]):
   return selectActiveProfile(mergedRaw)
 }
 
+function prepareConfigStage(rawLayers: readonly RawConfigLayer[]) {
+  const emittedReviewWarnings = new Set<string>()
+  const warnReviewOnce = (message: string): void => {
+    if (emittedReviewWarnings.has(message)) return
+    emittedReviewWarnings.add(message)
+    reviewWarn(message)
+  }
+  return { prepared: prepareConfigLayers(rawLayers, warnReviewOnce), warnReviewOnce }
+}
+
+function loadDirectoryProfileDescriptors(
+  located: LocatedConfigLayers,
+  diagnostics: ConfigDiagnostics | undefined,
+  warn: (message: string) => void,
+): Map<string, DirectoryProfileDescriptor> {
+  const userDescriptors = located.includeUser
+    ? loadProfileDescriptorsFromDirWithDiagnostics(
+        join(userConfigDir(located.host), "ocmm-profiles"),
+        "user-directory",
+        diagnostics,
+        warn,
+      )
+    : new Map()
+  const projectDescriptors = located.host === "opencode"
+    ? loadProfileDescriptorsFromDirWithDiagnostics(
+        join(projectConfigDir(located.cwd, located.host), "ocmm-profiles"),
+        "project-directory",
+        diagnostics,
+        warn,
+      )
+    : new Map()
+  return composeProfileDescriptors(userDescriptors, projectDescriptors)
+}
+
 export function loadConfig(opts: LoadConfigOptions = {}): LoadedConfig {
-  const { cwd, host, sources, rawLayers } = locateConfigLayers(opts)
+  const located = locateConfigLayers(opts)
+  const { sources, rawLayers } = located
   const diagnostics = createConfigDiagnostics()
 
   try {
-    const emittedReviewWarnings = new Set<string>()
-    const warnReviewOnce = (message: string): void => {
-      if (emittedReviewWarnings.has(message)) return
-      emittedReviewWarnings.add(message)
-      reviewWarn(message)
-    }
-    const prepared = prepareConfigLayers(rawLayers, warnReviewOnce)
+    const { prepared, warnReviewOnce } = prepareConfigStage(rawLayers)
     const baseLayers: TolerantParseLayer[] = prepared.layers.map((layer) => ({
       value: cleanAgentEntries(layer.value, diagnostics, layer.source),
     }))
@@ -403,38 +368,21 @@ export function loadConfig(opts: LoadConfigOptions = {}): LoadedConfig {
     const selection = profileSelection.success ? profileSelection.data : {}
 
     const activeProfile = selectActiveProfile(selection)
-
-    const userDirEntries = loadProfileEntriesFromDir(join(userConfigDir(host), "ocmm-profiles"))
-    const projectDirEntries = host === "opencode"
-      ? loadProfileEntriesFromDir(join(projectConfigDir(cwd, host), "ocmm-profiles"))
-      : {}
+    const directoryDescriptors = loadDirectoryProfileDescriptors(located, undefined, warnReviewOnce)
 
     let selectedContributions: readonly PreparedReviewProfile[] = []
     if (activeProfile) {
-      const projectDirWinner = projectDirEntries[activeProfile]
-      if (projectDirWinner) {
-          selectedContributions = [prepareReviewProfile({
-            name: activeProfile,
-            source: projectDirWinner.source,
-            value: stripProjectMcpEnvAllowlist(projectDirWinner.value),
-          }, warnReviewOnce)]
+      const directoryWinner = directoryDescriptors.get(activeProfile)
+      if (directoryWinner) {
+        if (!directoryWinner.error) selectedContributions = [directoryWinner.reviewProfile!]
       } else {
-        const userDirWinner = userDirEntries[activeProfile]
-        if (userDirWinner) {
-          selectedContributions = [prepareReviewProfile({
-            name: activeProfile,
-            source: userDirWinner.source,
-            value: userDirWinner.value,
-          }, warnReviewOnce)]
-        } else {
-          const activeSources = new Set(
-            prepared.layers
-              .filter((_, index) => selectedBaseLayers[index]?.value !== undefined)
-              .map((layer) => layer.source),
-          )
-          selectedContributions = (prepared.inlineProfiles.get(activeProfile) ?? [])
-            .filter((profile) => activeSources.has(profile.source))
-        }
+        const activeSources = new Set(
+          prepared.layers
+            .filter((_, index) => selectedBaseLayers[index]?.value !== undefined)
+            .map((layer) => layer.source),
+        )
+        selectedContributions = (prepared.inlineProfiles.get(activeProfile) ?? [])
+          .filter((profile) => activeSources.has(profile.source))
       }
     }
 
@@ -509,14 +457,7 @@ export function loadOpenCodePluginConfig(
 }
 
 function loadOpenCodePluginConfigStrict(located: LocatedConfigLayers, diagnostics: ConfigDiagnostics): LoadedConfig {
-  const emittedReviewWarnings = new Set<string>()
-  const warnReviewOnce = (message: string): void => {
-    if (emittedReviewWarnings.has(message)) return
-    emittedReviewWarnings.add(message)
-    reviewWarn(message)
-  }
-
-  const prepared = prepareConfigLayers(located.rawLayers, warnReviewOnce)
+  const { prepared, warnReviewOnce } = prepareConfigStage(located.rawLayers)
   const baseLayers: TolerantParseLayer[] = prepared.layers.map((layer) => ({ value: layer.value }))
   // Runtime loading is intentionally tolerant even though OcmmConfigSchema/schema.json are strict.
   // Do not replace this with safeParse: one invalid field must be discarded without erasing valid
@@ -531,20 +472,10 @@ function loadOpenCodePluginConfigStrict(located: LocatedConfigLayers, diagnostic
     throw new PluginProfilePipelineError("base config validation could not be recovered")
   }
 
+  const directoryDescriptors = loadDirectoryProfileDescriptors(located, diagnostics, warnReviewOnce)
   const descriptors = composeProfileDescriptors(
     inlineProfileDescriptorsFromPreparedProfiles(prepared.inlineProfiles, diagnostics),
-    located.includeUser
-      ? loadProfileDescriptorsFromDirWithDiagnostics(
-          join(userConfigDir("opencode"), "ocmm-profiles"),
-          "user-directory",
-          diagnostics,
-        )
-      : new Map(),
-    loadProfileDescriptorsFromDirWithDiagnostics(
-      join(projectConfigDir(located.cwd, "opencode"), "ocmm-profiles"),
-      "project-directory",
-      diagnostics,
-    ),
+    directoryDescriptors,
   )
   const activeProfile = selectActiveProfile({ activeProfile: baseParsed.data.activeProfile })
   let config = baseParsed.data
@@ -562,7 +493,7 @@ function loadOpenCodePluginConfigStrict(located: LocatedConfigLayers, diagnostic
         `active profile "${activeProfile}" from ${profileDescriptorLocation(descriptor)} has no materialized value`,
       )
     } else {
-      const selectedContributions = selectedPluginProfileContributions(activeProfile, descriptor, prepared, warnReviewOnce)
+      const selectedContributions = selectedPluginProfileContributions(activeProfile, descriptor, prepared)
       assertSelectedReviewProfileCompatible(prepared.baseOrigins, selectedContributions)
       const selectedProfile = tolerantParseLayers(
         ProfileEntrySchema,
@@ -602,23 +533,14 @@ function loadOpenCodePluginConfigStrict(located: LocatedConfigLayers, diagnostic
   } catch (err) {
     throw new PluginProfilePipelineError(`qualified alias materialization failed: ${(err as Error).message}`)
   }
-  const materializedParsed = OcmmConfigSchema.safeParse(materialized)
-  if (!materializedParsed.success) {
-    throw new PluginProfilePipelineError(
-      `materialized config validation failed: ${formatZodIssues(materializedParsed.error.issues)}`,
-    )
-  }
-
-  return { config: materializedParsed.data, sources: located.sources, ...(activeProfile ? { activeProfile } : {}) }
+  return { config: materialized, sources: located.sources, ...(activeProfile ? { activeProfile } : {}) }
 }
 
-function composeProfileDescriptors(
-  inlineDescriptors: ProfileDescriptorMap,
-  userDescriptors: ProfileDescriptorMap,
-  projectDescriptors: ProfileDescriptorMap,
-): Map<string, ProfileDescriptor> {
-  const out = new Map<string, ProfileDescriptor>()
-  for (const descriptors of [inlineDescriptors, userDescriptors, projectDescriptors]) {
+function composeProfileDescriptors<T extends ProfileDescriptor>(
+  ...descriptorMaps: readonly Map<string, T>[]
+): Map<string, T> {
+  const out = new Map<string, T>()
+  for (const descriptors of descriptorMaps) {
     for (const [name, descriptor] of descriptors) out.set(name, descriptor)
   }
   return out
@@ -653,17 +575,9 @@ function selectedPluginProfileContributions(
   name: string,
   descriptor: ProfileDescriptor,
   prepared: ReturnType<typeof prepareConfigLayers>,
-  warn: (message: string) => void,
 ): readonly PreparedReviewProfile[] {
   if (descriptor.source === "inline") return prepared.inlineProfiles.get(name) ?? []
-  if (rawDirectoryProfileValues.has(descriptor)) {
-    return [prepareReviewProfile({
-      name,
-      source: descriptor.path ?? descriptor.source,
-      value: rawDirectoryProfileValues.get(descriptor),
-    }, warn)]
-  }
-  return [prepareReviewProfile({ name, source: descriptor.path ?? descriptor.source, value: descriptor.value }, warn)]
+  return [(descriptor as DirectoryProfileDescriptor).reviewProfile!]
 }
 
 function profileDescriptorLocation(descriptor: ProfileDescriptor): string {

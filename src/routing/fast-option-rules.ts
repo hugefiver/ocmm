@@ -23,6 +23,7 @@ const DEFAULT_FAST_OPTION_EXCLUDED_MODEL_TOKENS = new Set([
   "vision",
   "codex",
 ])
+const UNSAFE_OPTION_KEYS = new Set(["__proto__", "constructor", "prototype"])
 
 function globMatches(pattern: string, value: string): boolean {
   let source = ""
@@ -44,48 +45,21 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null
 }
 
-function ownValue(object: Readonly<Record<string, unknown>>, key: string): unknown {
-  return Object.getOwnPropertyDescriptor(object, key)?.value
-}
-
-function defineValue(target: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(target, key, {
-    configurable: true,
-    enumerable: true,
-    value,
-    writable: true,
-  })
-}
-
-function cloneOptionValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(cloneOptionValue)
-  if (isPlainObject(value)) return cloneOptions(value)
-  return value
-}
-
-function cloneOptions(options: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const cloned: Record<string, unknown> = {}
-  for (const key of Object.keys(options)) {
-    defineValue(cloned, key, cloneOptionValue(ownValue(options, key)))
-  }
-  return cloned
+function copyOptions(options: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(options).filter(([key]) => !UNSAFE_OPTION_KEYS.has(key)))
 }
 
 export function mergeFastOptions(
   baseOptions: Readonly<Record<string, unknown>>,
   overrideOptions: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
-  const merged = cloneOptions(baseOptions)
-  for (const key of Object.keys(overrideOptions)) {
-    const ruleValue = ownValue(overrideOptions, key)
-    const baseValue = ownValue(merged, key)
-    defineValue(
-      merged,
-      key,
-      isPlainObject(baseValue) && isPlainObject(ruleValue)
-        ? mergeFastOptions(baseValue, ruleValue)
-        : cloneOptionValue(ruleValue),
-    )
+  const merged = copyOptions(baseOptions)
+  for (const [key, ruleValue] of Object.entries(overrideOptions)) {
+    if (UNSAFE_OPTION_KEYS.has(key)) continue
+    const baseValue = merged[key]
+    merged[key] = isPlainObject(baseValue) && isPlainObject(ruleValue)
+      ? mergeFastOptions(baseValue, ruleValue)
+      : ruleValue
   }
   return merged
 }
@@ -121,7 +95,7 @@ export function mergeFastOptionRules(
   rules: readonly FastOptionRule[],
   context: FastOptionMatchContext,
 ): FastOptionMergeResult {
-  let options = cloneOptions(baseOptions)
+  let options = copyOptions(baseOptions)
   const matchedRuleIndexes: number[] = []
   for (const [index, rule] of rules.entries()) {
     if (!matchesFastOptionRule(rule, context)) continue

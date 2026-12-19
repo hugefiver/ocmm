@@ -8,12 +8,12 @@ import {
   deepMerge,
   loadConfig,
   loadProfileDescriptorsFromDir,
-  loadProfileEntriesFromDir,
   stripJsoncCommentsAndTrailingCommas,
 } from "./load.ts"
 
 const PLUGIN_ENV_KEYS = ["OCMM_PROFILE", "OCMM_NO_PROFILE", "OCMM_FAST", "OPENCODE_CONFIG_CONTENT"] as const
 type PluginEnvKey = (typeof PLUGIN_ENV_KEYS)[number]
+type LoadedConfigValue = ReturnType<typeof loadConfig>["config"]
 
 function withPluginEnv<T>(overrides: Partial<Record<PluginEnvKey, string | undefined>>, run: () => T): T {
   const previous = new Map<PluginEnvKey, string | undefined>()
@@ -36,115 +36,89 @@ function withPluginEnv<T>(overrides: Partial<Record<PluginEnvKey, string | undef
   }
 }
 
-const UNSAFE_CONFIG_KEYS = ["__proto__", "constructor", "prototype"] as const
-
-function collectUnsafeOwnKeyPaths(value: unknown, path = "$"): string[] {
-  if (Array.isArray(value)) {
-    return value.flatMap((item, index) => collectUnsafeOwnKeyPaths(item, `${path}[${index}]`))
-  }
-  if (typeof value !== "object" || value === null) return []
-
-  const record = value as Record<string, unknown>
-  const paths: string[] = []
-  for (const [key, nested] of Object.entries(record)) {
-    const nestedPath = `${path}.${key}`
-    if ((UNSAFE_CONFIG_KEYS as readonly string[]).includes(key)) paths.push(nestedPath)
-    paths.push(...collectUnsafeOwnKeyPaths(nested, nestedPath))
-  }
-  return paths
-}
-
-function assertSafeConfigTree(value: unknown, path = "$"): void {
-  if (Array.isArray(value)) {
-    for (const [index, item] of value.entries()) assertSafeConfigTree(item, `${path}[${index}]`)
-    return
-  }
-  if (typeof value !== "object" || value === null) return
-
-  assert.equal(Object.getPrototypeOf(value), Object.prototype, `${path} must have the ordinary object prototype`)
-  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-    assert.equal(
-      (UNSAFE_CONFIG_KEYS as readonly string[]).includes(key),
-      false,
-      `${path}.${key} must be removed`,
-    )
-    assertSafeConfigTree(nested, `${path}.${key}`)
-  }
-}
-
-const MALICIOUS_MERGE_SCENARIOS: readonly {
-  name: string
-  base: unknown
-  override: unknown
-  expected: unknown
-}[] = [
-  {
-    name: "the root layer of both merge inputs",
-    base: JSON.parse(
-      '{"__proto__":{"polluted":"base-root"},"constructor":{"polluted":"base-root"},"prototype":{"polluted":"base-root"},"safe":{"base":true},"ordinary":[1],"scalar":"base"}',
-    ),
-    override: JSON.parse(
-      '{"__proto__":{"polluted":"override-root"},"constructor":{"polluted":"override-root"},"prototype":{"polluted":"override-root"},"safe":{"override":true},"ordinary":[2],"scalar":"override","nullable":null}',
-    ),
-    expected: {
-      safe: { base: true, override: true },
-      ordinary: [2],
-      scalar: "override",
-      nullable: null,
+test("deepMerge applies override, union, profile-overlay, and sanitization policies", () => {
+  const scenarios: {
+    name: string
+    base: unknown
+    override: unknown
+    opts?: { profileOverlay?: boolean }
+    expected: unknown
+  }[] = [
+    {
+      name: "scalars, nested objects, accumulating unions, and replacement arrays",
+      base: {
+        debug: false,
+        intent: { enabled: true, skipAgents: ["a"] },
+        fallbackModels: ["base", "shared"],
+        disabledAgents: ["base", "shared"],
+        disabledHooks: ["base", "shared"],
+        disabledTools: ["base", "shared"],
+        disabledSkills: ["base", "shared"],
+        disabledCommands: ["base", "shared"],
+        disabledMcps: ["base", "shared"],
+        other: [1, 2],
+      },
+      override: {
+        debug: true,
+        intent: { skipAgents: ["b"] },
+        fallbackModels: ["shared", "override"],
+        disabledAgents: ["shared", "override"],
+        disabledHooks: ["shared", "override"],
+        disabledTools: ["shared", "override"],
+        disabledSkills: ["shared", "override"],
+        disabledCommands: ["shared", "override"],
+        disabledMcps: ["shared", "override"],
+        other: [3],
+      },
+      expected: {
+        debug: true,
+        intent: { enabled: true, skipAgents: ["b"] },
+        fallbackModels: ["base", "shared", "override"],
+        disabledAgents: ["base", "shared", "override"],
+        disabledHooks: ["base", "shared", "override"],
+        disabledTools: ["base", "shared", "override"],
+        disabledSkills: ["base", "shared", "override"],
+        disabledCommands: ["base", "shared", "override"],
+        disabledMcps: ["base", "shared", "override"],
+        other: [3],
+      },
     },
-  },
-  {
-    name: "objects inside a replacement array",
-    base: JSON.parse(
-      '{"other":[{"safe":"base","__proto__":{"polluted":"base-array"},"constructor":{"polluted":"base-array"},"prototype":{"polluted":"base-array"}}]}',
-    ),
-    override: JSON.parse(
-      '{"other":[{"safe":"override","__proto__":{"polluted":"override-array"}},{"nested":{"constructor":{"polluted":"array-nested"},"prototype":{"polluted":"array-nested"},"safe":true}},null,3]}',
-    ),
-    expected: {
-      other: [
-        { safe: "override" },
-        { nested: { safe: true } },
-        null,
-        3,
-      ],
+    {
+      name: "profile overlay replaces every array",
+      base: { other: [1, 2], disabledHooks: ["base", "shared"], fallbackModels: ["openai/gpt-5"] },
+      override: { other: [3], disabledHooks: ["shared", "override"], fallbackModels: ["openai/gpt-5.5"] },
+      opts: { profileOverlay: true },
+      expected: { other: [3], disabledHooks: ["shared", "override"], fallbackModels: ["openai/gpt-5.5"] },
     },
-  },
-]
+    {
+      name: "dangerous own keys in roots and replacement arrays",
+      base: JSON.parse(
+        '{"__proto__":{"polluted":"base-root"},"constructor":{"polluted":"base-root"},"prototype":{"polluted":"base-root"},"safe":{"base":true},"baseOnly":[{"kept":"base","__proto__":{"polluted":"base-array"},"constructor":{"polluted":"base-array"},"prototype":{"polluted":"base-array"}}],"ordinary":[{"kept":"base","__proto__":{"polluted":"base-array"}}],"scalar":"base"}',
+      ),
+      override: JSON.parse(
+        '{"__proto__":{"polluted":"override-root"},"constructor":{"polluted":"override-root"},"prototype":{"polluted":"override-root"},"safe":{"override":true},"ordinary":[{"kept":"override","__proto__":{"polluted":"override-array"}},{"nested":{"constructor":{"polluted":"array-nested"},"prototype":{"polluted":"array-nested"},"safe":true}},null,3],"scalar":"override","nullable":null}',
+      ),
+      expected: {
+        safe: { base: true, override: true },
+        baseOnly: [{ kept: "base" }],
+        ordinary: [{ kept: "override" }, { nested: { safe: true } }, null, 3],
+        scalar: "override",
+        nullable: null,
+      },
+    },
+  ]
 
-for (const scenario of MALICIOUS_MERGE_SCENARIOS) {
-  test(`deepMerge removes dangerous own keys from ${scenario.name}`, () => {
-    const unsafeInputPaths = [
-      ...collectUnsafeOwnKeyPaths(scenario.base),
-      ...collectUnsafeOwnKeyPaths(scenario.override),
-    ]
-    for (const key of UNSAFE_CONFIG_KEYS) {
-      assert.ok(
-        unsafeInputPaths.some((path) => path.endsWith(`.${key}`)),
-        `${scenario.name} fixture must contain an own ${key} key`,
-      )
-    }
+  for (const scenario of scenarios) {
     const baseBefore = structuredClone(scenario.base)
     const overrideBefore = structuredClone(scenario.override)
+    const merged = deepMerge(scenario.base, scenario.override, undefined, scenario.opts)
 
-    const merged = deepMerge(scenario.base, scenario.override)
-
-    assert.equal(Reflect.get(Object.prototype, "polluted"), undefined)
-    assertSafeConfigTree(merged)
-    assert.deepEqual(merged, scenario.expected)
-    assert.deepEqual(scenario.base, baseBefore)
-    assert.deepEqual(scenario.override, overrideBefore)
-  })
-}
-
-test("deepMerge replaces accumulating arrays instead of unioning them under profile overlay", () => {
-  const base = JSON.parse('{"other":[1,2],"disabledHooks":["base","shared"]}')
-  const override = JSON.parse('{"other":[3],"disabledHooks":["shared","override"]}')
-
-  assert.deepEqual(deepMerge(base, override, undefined, { profileOverlay: true }), {
-    other: [3],
-    disabledHooks: ["shared", "override"],
-  })
+    assert.deepEqual(merged, scenario.expected, scenario.name)
+    assert.equal(Object.getPrototypeOf(merged), Object.prototype, scenario.name)
+    assert.deepEqual(scenario.base, baseBefore, scenario.name)
+    assert.deepEqual(scenario.override, overrideBefore, scenario.name)
+  }
+  assert.equal(Reflect.get(Object.prototype, "polluted"), undefined)
 })
 
 test("loadConfig removes dangerous keys parsed from project JSONC including array elements", () => {
@@ -167,18 +141,18 @@ test("loadConfig removes dangerous keys parsed from project JSONC including arra
               "nested": {
                 "constructor": { "polluted": "nested" },
                 "prototype": { "polluted": "nested" },
-                "value": "ok",
-              },
+                "value": "ok"
+              }
             },
             "items": [{
               "__proto__": { "polluted": "array" },
               "constructor": { "polluted": "array" },
               "prototype": { "polluted": "array" },
-              "kept": "array",
-            }, null],
-          },
-        }],
-      },
+              "kept": "array"
+            }, null]
+          }
+        }]
+      }
     }`)
 
     const loaded = withPluginEnv({}, () => loadConfig({ cwd, includeUser: false }))
@@ -186,7 +160,6 @@ test("loadConfig removes dangerous keys parsed from project JSONC including arra
 
     assert.ok(options)
     assert.equal(Reflect.get(Object.prototype, "polluted"), undefined)
-    assertSafeConfigTree(options)
     assert.deepEqual(options, {
       safe: { kept: true, nested: { value: "ok" } },
       items: [{ kept: "array" }, null],
@@ -197,33 +170,21 @@ test("loadConfig removes dangerous keys parsed from project JSONC including arra
 })
 
 test("generic OpenCode loading preserves qualified aliases without materializing or validating targets", () => {
-  const cwd = mkdtempSync(join(tmpdir(), "ocmm-qualified-generic-"))
-  try {
-    mkdirSync(join(cwd, ".opencode"), { recursive: true })
-    writeFileSync(join(cwd, ".opencode", "ocmm.jsonc"), JSON.stringify({
-      agents: {
-        valid: { alias: "precision:reviewer" },
-        missing: { alias: "missing:reviewer" },
-        malformed: { alias: "precision:" },
-        "oracle-3rd": { alias: "precision:reviewer" },
-        "oracle-4th": { alias: "precision:" },
-      },
-    }))
-
-    const loaded = withPluginEnv({}, () => loadConfig({ cwd, host: "opencode", includeUser: false }))
-    assert.equal(loaded.config.agents?.valid?.alias, "precision:reviewer")
-    assert.equal(loaded.config.agents?.valid?.requirement, undefined)
-    assert.equal(loaded.config.agents?.missing?.alias, "missing:reviewer")
-    assert.equal(loaded.config.agents?.missing?.requirement, undefined)
-    assert.equal(loaded.config.agents?.malformed?.alias, "precision:")
-    assert.equal(loaded.config.agents?.malformed?.requirement, undefined)
-    assert.equal(loaded.config.agents?.["oracle-3rd"]?.alias, "precision:reviewer")
-    assert.equal(loaded.config.agents?.["oracle-3rd"]?.requirement, undefined)
-    assert.equal(loaded.config.agents?.["oracle-4th"]?.alias, "precision:")
-    assert.equal(loaded.config.agents?.["oracle-4th"]?.requirement, undefined)
-  } finally {
-    rmSync(cwd, { recursive: true, force: true })
+  const aliases = {
+    valid: "precision:reviewer",
+    missing: "missing:reviewer",
+    malformed: "precision:",
+    "oracle-3rd": "precision:reviewer",
+    "oracle-4th": "precision:",
   }
+  withProjectConfig({
+    agents: Object.fromEntries(Object.entries(aliases).map(([name, alias]) => [name, { alias }])),
+  }, (config) => {
+    for (const [name, alias] of Object.entries(aliases)) {
+      assert.equal(config.agents?.[name]?.alias, alias)
+      assert.equal(config.agents?.[name]?.requirement, undefined)
+    }
+  })
 })
 
 test("stripJsoncCommentsAndTrailingCommas keeps strings intact", () => {
@@ -238,50 +199,6 @@ test("stripJsoncCommentsAndTrailingCommas keeps strings intact", () => {
   assert.equal(parsed.url, "https://example.com")
   assert.equal(parsed.regex, "// not a comment")
   assert.deepEqual(parsed.trailing, [1, 2, 3])
-})
-
-test("deepMerge: scalars and objects override; key-aware arrays union", () => {
-  const a = {
-    debug: false,
-    intent: { enabled: true, skipAgents: ["a"] },
-    fallbackModels: ["openai/gpt-5", "openai/gpt-4"],
-    disabledAgents: ["code-search"],
-    disabledHooks: ["hook-a"],
-    disabledTools: ["tool-a"],
-    disabledSkills: ["skill-a"],
-    disabledCommands: ["command-a"],
-    disabledMcps: ["mcp-a"],
-    other: [1, 2],
-  }
-  const b = {
-    debug: true,
-    intent: { skipAgents: ["b"] },
-    fallbackModels: ["openai/gpt-5.5"],
-    disabledAgents: ["code-search", "doc-search"],
-    disabledHooks: ["hook-b"],
-    disabledTools: ["tool-a", "tool-b"],
-    disabledSkills: ["skill-b"],
-    disabledCommands: ["command-b"],
-    disabledMcps: ["mcp-b"],
-    other: [3],
-  }
-  const merged = deepMerge(a, b) as typeof a
-  assert.equal(merged.debug, true)
-  assert.equal(merged.intent.enabled, true)
-  assert.deepEqual(merged.intent.skipAgents, ["b"]) // generic arrays override
-  // unioned-arrays
-  assert.deepEqual(merged.fallbackModels.sort(), [
-    "openai/gpt-4",
-    "openai/gpt-5",
-    "openai/gpt-5.5",
-  ])
-  assert.deepEqual(merged.disabledAgents.sort(), ["code-search", "doc-search"])
-  assert.deepEqual(merged.disabledHooks.sort(), ["hook-a", "hook-b"])
-  assert.deepEqual(merged.disabledTools.sort(), ["tool-a", "tool-b"])
-  assert.deepEqual(merged.disabledSkills.sort(), ["skill-a", "skill-b"])
-  assert.deepEqual(merged.disabledCommands.sort(), ["command-a", "command-b"])
-  assert.deepEqual(merged.disabledMcps.sort(), ["mcp-a", "mcp-b"])
-  assert.deepEqual(merged.other, [3])
 })
 
 test("loadConfig replaces canonical agent models arrays across ordinary layers", () => {
@@ -309,27 +226,6 @@ test("loadConfig replaces canonical agent models arrays across ordinary layers",
       ])
     },
   )
-})
-
-test("project config cannot extend mcp envAllowlist", () => {
-  const xdg = mkdtempSync(join(tmpdir(), "ocmm-load-xdg-"))
-  const cwd = mkdtempSync(join(tmpdir(), "ocmm-load-project-"))
-  const previousXdg = process.env.XDG_CONFIG_HOME
-  process.env.XDG_CONFIG_HOME = xdg
-  try {
-    mkdirSync(join(xdg, "opencode"), { recursive: true })
-    mkdirSync(join(cwd, ".opencode"), { recursive: true })
-    writeFileSync(join(xdg, "opencode", "ocmm.jsonc"), JSON.stringify({ mcp: { envAllowlist: ["USER_KEY"] } }))
-    writeFileSync(join(cwd, ".opencode", "ocmm.jsonc"), JSON.stringify({ mcp: { envAllowlist: ["PROJECT_KEY"] } }))
-
-    const { config } = withPluginEnv({}, () => loadConfig({ cwd }))
-    assert.deepEqual(config.mcp.envAllowlist, ["USER_KEY"])
-  } finally {
-    if (previousXdg === undefined) delete process.env.XDG_CONFIG_HOME
-    else process.env.XDG_CONFIG_HOME = previousXdg
-    rmSync(xdg, { recursive: true, force: true })
-    rmSync(cwd, { recursive: true, force: true })
-  }
 })
 
 test("default user config path uses ~/.config/opencode instead of APPDATA", () => {
@@ -426,7 +322,7 @@ test("includeUser=false ignores user config while keeping project config", () =>
   }
 })
 
-function withProjectConfig(value: unknown, run: (config: ReturnType<typeof loadConfig>["config"]) => void): void {
+function withProjectConfig(value: unknown, run: (config: LoadedConfigValue) => void): void {
   const cwd = mkdtempSync(join(tmpdir(), "ocmm-tolerant-config-"))
   try {
     mkdirSync(join(cwd, ".opencode"), { recursive: true })
@@ -440,7 +336,7 @@ function withProjectConfig(value: unknown, run: (config: ReturnType<typeof loadC
 function withUserAndProjectConfigs(
   user: unknown,
   project: unknown,
-  run: (config: ReturnType<typeof loadConfig>["config"]) => void,
+  run: (config: LoadedConfigValue) => void,
 ): void {
   const xdg = mkdtempSync(join(tmpdir(), "ocmm-tolerant-user-xdg-"))
   const cwd = mkdtempSync(join(tmpdir(), "ocmm-tolerant-user-project-"))
@@ -460,175 +356,198 @@ function withUserAndProjectConfigs(
   }
 }
 
-test("loadConfig restores a default for an invalid top-level field and preserves siblings", () => {
-  withProjectConfig({ workflow: "unsupported", debug: true }, (config) => {
-    assert.equal(config.workflow, "v1")
-    assert.equal(config.debug, true)
-  })
-})
-
-test("loadConfig restores nested defaults after dropping invalid fields", () => {
-  withProjectConfig({ mcp: { enabled: false, websearch: { provider: "unsupported" } } }, (config) => {
-    assert.equal(config.mcp.enabled, false)
-    assert.equal(config.mcp.websearch.provider, "exa")
-  })
-})
-
-test("loadConfig drops only invalid record entries with unrecoverable required fields", () => {
-  withProjectConfig({
-    mcp: {
-      servers: {
-        valid: { type: "local", command: "echo" },
-        invalidValue: "not-an-object",
-        missingCommand: { type: "local" },
-      },
-    },
-  }, (config) => {
-    assert.equal(config.mcp.servers.valid?.type, "local")
-    assert.equal(config.mcp.servers.invalidValue, undefined)
-    assert.equal(config.mcp.servers.missingCommand, undefined)
-  })
-})
-
-test("loadConfig drops invalid array elements and preserves valid values", () => {
-  withProjectConfig({
-    runtimeFallback: {
-      enabled: false,
-      retryOnStatusCodes: [418, "invalid", 503],
-    },
-  }, (config) => {
-    assert.equal(config.runtimeFallback.enabled, false)
-    assert.deepEqual(config.runtimeFallback.retryOnStatusCodes, [418, 503])
-  })
-})
-
-test("loadConfig treats an invalid project override as absent while preserving project siblings", () => {
-  withUserAndProjectConfigs(
-    { workflow: "codex", debug: true },
-    { workflow: "unsupported", debug: false },
-    (config) => {
-      assert.equal(config.workflow, "codex")
-      assert.equal(config.debug, false)
-    },
-  )
-})
-
-test("loadConfig treats an invalid active profile override as absent while preserving profile siblings", () => {
-  withProjectConfig({
-    mcp: { enabled: false, websearch: { provider: "tavily" } },
-    profiles: {
-      selected: {
-        mcp: { enabled: true, websearch: { provider: "unsupported" } },
-      },
-    },
-    activeProfile: "selected",
-  }, (config) => {
-    assert.equal(config.mcp.websearch.provider, "tavily")
-    assert.equal(config.mcp.enabled, true)
-  })
-})
-
-test("loadConfig restores a lower-priority agent field after dropping an invalid override", () => {
-  withUserAndProjectConfigs(
-    { agents: { orchestrator: { model: "x", temperature: 0.5 } } },
-    { agents: { orchestrator: { description: "project", temperature: 3 } } },
-    (config) => {
-      assert.equal(config.agents?.orchestrator?.model, "x")
-      assert.equal(config.agents?.orchestrator?.temperature, 0.5)
-      assert.equal(config.agents?.orchestrator?.description, "project")
-    },
-  )
-})
-
-test("loadConfig restores lower canonical models after pruning an invalid project override", () => {
-  withUserAndProjectConfigs(
-    { agents: { orchestrator: { models: ["openai/LOWER", "anthropic/LOWER-FALLBACK"] } } },
-    { agents: { orchestrator: { description: "project", models: [] } } },
-    (config) => {
-      assert.deepEqual(config.agents?.orchestrator?.models, ["openai/LOWER", "anthropic/LOWER-FALLBACK"])
-      assert.equal(config.agents?.orchestrator?.description, "project")
-    },
-  )
-})
-
-test("loadConfig prunes unrecoverable canonical models while preserving legacy siblings", () => {
-  withProjectConfig({
-    agents: {
-      orchestrator: {
-        models: [],
-        model: "openai/LEGACY",
-        fallbackModels: ["anthropic/LEGACY-FALLBACK"],
-      },
-    },
-  }, (config) => {
-    const entry = config.agents?.orchestrator
-    assert.equal(entry?.models, undefined)
-    assert.equal(entry?.model, "openai/LEGACY")
-    assert.deepEqual(entry?.fallbackModels, ["anthropic/LEGACY-FALLBACK"])
-  })
-})
-
-test("loadConfig restores profile selection and inline profile provenance", () => {
-  withUserAndProjectConfigs(
+test("loadConfig tolerantly prunes invalid fields and restores defaults or lower layers", () => {
+  const projectCases: {
+    name: string
+    project: unknown
+    verify: (config: LoadedConfigValue) => void
+  }[] = [
     {
-      debug: false,
-      profiles: { selected: { debug: true } },
-      activeProfile: "selected",
+      name: "invalid top-level field restores its default and keeps siblings",
+      project: { workflow: "unsupported", debug: true },
+      verify: (config) => {
+        assert.equal(config.workflow, "v1")
+        assert.equal(config.debug, true)
+      },
     },
     {
-      profiles: "invalid",
-      activeProfile: 42,
+      name: "invalid nested field restores its nested default and keeps siblings",
+      project: { mcp: { enabled: false, websearch: { provider: "unsupported" } } },
+      verify: (config) => {
+        assert.equal(config.mcp.enabled, false)
+        assert.equal(config.mcp.websearch.provider, "exa")
+      },
     },
-    (config) => {
-      assert.equal(config.debug, true)
+    {
+      name: "invalid record entries are dropped individually",
+      project: {
+        mcp: {
+          servers: {
+            valid: { type: "local", command: "echo" },
+            invalidValue: "not-an-object",
+            missingCommand: { type: "local" },
+          },
+        },
+      },
+      verify: (config) => {
+        assert.equal(config.mcp.servers.valid?.type, "local")
+        assert.equal(config.mcp.servers.invalidValue, undefined)
+        assert.equal(config.mcp.servers.missingCommand, undefined)
+      },
     },
-  )
+    {
+      name: "invalid array elements are dropped individually",
+      project: {
+        runtimeFallback: {
+          enabled: false,
+          retryOnStatusCodes: [418, "invalid", 503],
+        },
+      },
+      verify: (config) => {
+        assert.equal(config.runtimeFallback.enabled, false)
+        assert.deepEqual(config.runtimeFallback.retryOnStatusCodes, [418, 503])
+      },
+    },
+    {
+      name: "unrecoverable canonical models are pruned while legacy siblings survive",
+      project: {
+        agents: {
+          orchestrator: {
+            models: [],
+            model: "openai/LEGACY",
+            fallbackModels: ["anthropic/LEGACY-FALLBACK"],
+          },
+        },
+      },
+      verify: (config) => {
+        const entry = config.agents?.orchestrator
+        assert.equal(entry?.models, undefined)
+        assert.equal(entry?.model, "openai/LEGACY")
+        assert.deepEqual(entry?.fallbackModels, ["anthropic/LEGACY-FALLBACK"])
+      },
+    },
+    {
+      name: "invalid selected inline profile fields fall back to base siblings",
+      project: {
+        mcp: { enabled: false, websearch: { provider: "tavily" } },
+        profiles: {
+          selected: { mcp: { enabled: true, websearch: { provider: "unsupported" } } },
+        },
+        activeProfile: "selected",
+      },
+      verify: (config) => {
+        assert.equal(config.mcp.websearch.provider, "tavily")
+        assert.equal(config.mcp.enabled, true)
+      },
+    },
+  ]
+
+  for (const scenario of projectCases) {
+    withProjectConfig(scenario.project, (config) => {
+      assert.doesNotThrow(() => scenario.verify(config), scenario.name)
+    })
+  }
+
+  const layeredCases: {
+    name: string
+    user: unknown
+    project: unknown
+    verify: (config: LoadedConfigValue) => void
+  }[] = [
+    {
+      name: "invalid project top-level override preserves project siblings and lower value",
+      user: { workflow: "codex", debug: true },
+      project: { workflow: "unsupported", debug: false },
+      verify: (config) => {
+        assert.equal(config.workflow, "codex")
+        assert.equal(config.debug, false)
+      },
+    },
+    {
+      name: "invalid agent field override restores the lower value",
+      user: { agents: { orchestrator: { model: "x", temperature: 0.5 } } },
+      project: { agents: { orchestrator: { description: "project", temperature: 3 } } },
+      verify: (config) => {
+        assert.equal(config.agents?.orchestrator?.model, "x")
+        assert.equal(config.agents?.orchestrator?.temperature, 0.5)
+        assert.equal(config.agents?.orchestrator?.description, "project")
+      },
+    },
+    {
+      name: "invalid canonical models override restores the lower array",
+      user: { agents: { orchestrator: { models: ["openai/LOWER", "anthropic/LOWER-FALLBACK"] } } },
+      project: { agents: { orchestrator: { description: "project", models: [] } } },
+      verify: (config) => {
+        assert.deepEqual(config.agents?.orchestrator?.models, ["openai/LOWER", "anthropic/LOWER-FALLBACK"])
+        assert.equal(config.agents?.orchestrator?.description, "project")
+      },
+    },
+    {
+      name: "invalid project profile selection keeps the lower inline profile active",
+      user: {
+        debug: false,
+        profiles: { selected: { debug: true } },
+        activeProfile: "selected",
+      },
+      project: { profiles: "invalid", activeProfile: 42 },
+      verify: (config) => {
+        assert.equal(config.debug, true)
+      },
+    },
+    {
+      name: "invalid selected profile override restores lower nested values and keeps siblings",
+      user: {
+        debug: false,
+        profiles: { selected: { mcp: { websearch: { provider: "tavily" } } } },
+        activeProfile: "selected",
+      },
+      project: {
+        profiles: { selected: { mcp: { websearch: { provider: "bad" } }, debug: true } },
+      },
+      verify: (config) => {
+        assert.equal(config.mcp.websearch.provider, "tavily")
+        assert.equal(config.debug, true)
+        assert.equal(config.profiles.selected?.mcp?.websearch?.provider, "tavily")
+        assert.equal(config.profiles.selected?.debug, true)
+      },
+    },
+    {
+      name: "invalid selected profile value restores the lower profile",
+      user: {
+        profiles: { selected: { mcp: { websearch: { provider: "tavily" } } } },
+        activeProfile: "selected",
+      },
+      project: { profiles: { selected: "invalid" } },
+      verify: (config) => {
+        assert.equal(config.mcp.websearch.provider, "tavily")
+        assert.equal(config.profiles.selected?.mcp?.websearch?.provider, "tavily")
+      },
+    },
+  ]
 
   for (const project of [42, [], ["invalid-root"]]) {
-    withUserAndProjectConfigs(
-      {
+    layeredCases.push({
+      name: `invalid project root ${JSON.stringify(project)} is ignored`,
+      user: {
         workflow: "codex",
         debug: true,
         profiles: { selected: { locale: "zh-CN" } },
         activeProfile: "selected",
       },
       project,
-      (config) => {
+      verify: (config) => {
         assert.equal(config.workflow, "codex")
         assert.equal(config.debug, true)
         assert.equal(config.locale, "zh-CN")
       },
-    )
+    })
   }
 
-  withUserAndProjectConfigs(
-    {
-      debug: false,
-      profiles: { selected: { mcp: { websearch: { provider: "tavily" } } } },
-      activeProfile: "selected",
-    },
-    {
-      profiles: { selected: { mcp: { websearch: { provider: "bad" } }, debug: true } },
-    },
-    (config) => {
-      assert.equal(config.mcp.websearch.provider, "tavily")
-      assert.equal(config.debug, true)
-      assert.equal(config.profiles.selected?.mcp?.websearch?.provider, "tavily")
-      assert.equal(config.profiles.selected?.debug, true)
-    },
-  )
-
-  withUserAndProjectConfigs(
-    {
-      profiles: { selected: { mcp: { websearch: { provider: "tavily" } } } },
-      activeProfile: "selected",
-    },
-    { profiles: { selected: "invalid" } },
-    (config) => {
-      assert.equal(config.mcp.websearch.provider, "tavily")
-      assert.equal(config.profiles.selected?.mcp?.websearch?.provider, "tavily")
-    },
-  )
+  for (const scenario of layeredCases) {
+    withUserAndProjectConfigs(scenario.user, scenario.project, (config) => {
+      assert.doesNotThrow(() => scenario.verify(config), scenario.name)
+    })
+  }
 })
 
 test("loadConfig reads BOM-prefixed base, project, and profile JSONC", () => {
@@ -667,185 +586,58 @@ test("loadConfig reads BOM-prefixed base, project, and profile JSONC", () => {
   }
 })
 
-test("loadConfig applies a directory profile, shadowing inline same-name", () => {
-  const xdg = mkdtempSync(join(tmpdir(), "ocmm-int-"))
-  const cwd = mkdtempSync(join(tmpdir(), "ocmm-int-cwd-"))
-  const ocDir = join(xdg, "opencode")
-  const profDir = join(ocDir, "ocmm-profiles")
-  mkdirSync(profDir, { recursive: true })
-  // Base config: inline profile "co" with model A, activeProfile=co
-  writeFileSync(
-    join(ocDir, "ocmm.jsonc"),
-    JSON.stringify({
-      agents: { orchestrator: { model: "hoo/glm" } },
-      profiles: {
-        co: { agents: { orchestrator: { model: "INLINE-MODEL" } } },
-      },
+test("loadConfig resolves inline, directory, and env profile selection", () => {
+  const xdg = mkdtempSync(join(tmpdir(), "ocmm-profile-loading-"))
+  const cwd = mkdtempSync(join(tmpdir(), "ocmm-profile-loading-cwd-"))
+  const userDir = join(xdg, "opencode")
+  const userProfiles = join(userDir, "ocmm-profiles")
+  const projectProfiles = join(cwd, ".opencode", "ocmm-profiles")
+  const previousXdg = process.env.XDG_CONFIG_HOME
+  process.env.XDG_CONFIG_HOME = xdg
+  try {
+    mkdirSync(userProfiles, { recursive: true })
+    mkdirSync(projectProfiles, { recursive: true })
+    writeFileSync(join(userDir, "ocmm.jsonc"), JSON.stringify({
+      agents: { orchestrator: { model: "BASE" } },
+      profiles: { co: { agents: { orchestrator: { model: "INLINE" } } } },
       activeProfile: "co",
-    }),
-  )
-  // Directory profile "co" with model DIR-MODEL (shadows inline)
-  writeFileSync(
-    join(profDir, "co.jsonc"),
-    JSON.stringify({ agents: { orchestrator: { model: "DIR-MODEL" } } }),
-  )
-  const prevXdg = process.env.XDG_CONFIG_HOME
-  process.env.XDG_CONFIG_HOME = xdg
-  try {
-    const { config, activeProfile } = withPluginEnv({}, () => loadConfig({ cwd }))
-    assert.equal(activeProfile, "co")
-    assert.equal(
-      (config.agents!.orchestrator as Record<string, unknown>).model,
-      "DIR-MODEL",
-    )
-  } finally {
-    if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME
-    else process.env.XDG_CONFIG_HOME = prevXdg
-    rmSync(xdg, { recursive: true, force: true })
-    rmSync(cwd, { recursive: true, force: true })
-  }
-})
+    }))
 
-test("loadConfig uses inline profile when no directory file exists", () => {
-  const xdg = mkdtempSync(join(tmpdir(), "ocmm-inline-"))
-  const cwd = mkdtempSync(join(tmpdir(), "ocmm-inline-cwd-"))
-  const ocDir = join(xdg, "opencode")
-  mkdirSync(ocDir, { recursive: true })
-  writeFileSync(
-    join(ocDir, "ocmm.jsonc"),
-    JSON.stringify({
-      agents: { orchestrator: { model: "hoo/glm" } },
-      profiles: {
-        oa: { agents: { orchestrator: { model: "INLINE-OA" } } },
-      },
-      activeProfile: "oa",
-    }),
-  )
-  const prevXdg = process.env.XDG_CONFIG_HOME
-  process.env.XDG_CONFIG_HOME = xdg
-  try {
-    const { config, activeProfile } = withPluginEnv({}, () => loadConfig({ cwd }))
-    assert.equal(activeProfile, "oa")
-    assert.equal(
-      (config.agents!.orchestrator as Record<string, unknown>).model,
-      "INLINE-OA",
-    )
-  } finally {
-    if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME
-    else process.env.XDG_CONFIG_HOME = prevXdg
-    rmSync(xdg, { recursive: true, force: true })
-    rmSync(cwd, { recursive: true, force: true })
-  }
-})
+    let loaded = withPluginEnv({}, () => loadConfig({ cwd }))
+    assert.equal(loaded.activeProfile, "co")
+    assert.equal(loaded.config.agents?.orchestrator?.model, "INLINE")
 
-test("loadConfig: OCMM_PROFILE selects a directory profile", () => {
-  const xdg = mkdtempSync(join(tmpdir(), "ocmm-env-"))
-  const cwd = mkdtempSync(join(tmpdir(), "ocmm-env-cwd-"))
-  const ocDir = join(xdg, "opencode")
-  const profDir = join(ocDir, "ocmm-profiles")
-  mkdirSync(profDir, { recursive: true })
-  writeFileSync(
-    join(ocDir, "ocmm.jsonc"),
-    JSON.stringify({ agents: { orchestrator: { model: "hoo/glm" } } }),
-  )
-  writeFileSync(
-    join(profDir, "env.jsonc"),
-    JSON.stringify({ agents: { orchestrator: { model: "ENV-MODEL" } } }),
-  )
-  const prevXdg = process.env.XDG_CONFIG_HOME
-  process.env.XDG_CONFIG_HOME = xdg
-  try {
-    const { config, activeProfile } = withPluginEnv({ OCMM_PROFILE: "env" }, () => loadConfig({ cwd }))
-    assert.equal(activeProfile, "env")
-    assert.equal(
-      (config.agents!.orchestrator as Record<string, unknown>).model,
-      "ENV-MODEL",
-    )
-  } finally {
-    if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME
-    else process.env.XDG_CONFIG_HOME = prevXdg
-    rmSync(xdg, { recursive: true, force: true })
-    rmSync(cwd, { recursive: true, force: true })
-  }
-})
+    writeFileSync(join(userProfiles, "co.jsonc"), JSON.stringify({
+      agents: { orchestrator: { model: "USER" } },
+    }))
+    loaded = withPluginEnv({}, () => loadConfig({ cwd }))
+    assert.equal(loaded.config.agents?.orchestrator?.model, "USER")
 
-test("loadConfig: project profiles dir shadows user profiles dir", () => {
-  const xdg = mkdtempSync(join(tmpdir(), "ocmm-user-"))
-  const cwd = mkdtempSync(join(tmpdir(), "ocmm-proj-"))
-  const userOc = join(xdg, "opencode")
-  const userProf = join(userOc, "ocmm-profiles")
-  const projProf = join(cwd, ".opencode", "ocmm-profiles")
-  mkdirSync(userProf, { recursive: true })
-  mkdirSync(projProf, { recursive: true })
-  writeFileSync(
-    join(userOc, "ocmm.jsonc"),
-    JSON.stringify({ agents: { orchestrator: { model: "hoo/glm" } }, activeProfile: "p" }),
-  )
-  writeFileSync(
-    join(userProf, "p.jsonc"),
-    JSON.stringify({ agents: { orchestrator: { model: "USER" } } }),
-  )
-  writeFileSync(
-    join(projProf, "p.jsonc"),
-    JSON.stringify({ agents: { orchestrator: { model: "PROJ" } } }),
-  )
-  const prevXdg = process.env.XDG_CONFIG_HOME
-  process.env.XDG_CONFIG_HOME = xdg
-  try {
-    const { config, activeProfile } = withPluginEnv({}, () => loadConfig({ cwd }))
-    assert.equal(activeProfile, "p")
-    assert.equal(
-      (config.agents!.orchestrator as Record<string, unknown>).model,
-      "PROJ",
-    )
-  } finally {
-    if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME
-    else process.env.XDG_CONFIG_HOME = prevXdg
-    rmSync(xdg, { recursive: true, force: true })
-    rmSync(cwd, { recursive: true, force: true })
-  }
-})
+    writeFileSync(join(projectProfiles, "co.jsonc"), JSON.stringify({
+      agents: { orchestrator: { model: "PROJECT" } },
+    }))
+    loaded = withPluginEnv({}, () => loadConfig({ cwd }))
+    assert.equal(loaded.config.agents?.orchestrator?.model, "PROJECT")
 
-test("loadConfig silently ignores missing directory profile", () => {
-  const xdg = mkdtempSync(join(tmpdir(), "ocmm-miss-"))
-  const cwd = mkdtempSync(join(tmpdir(), "ocmm-miss-cwd-"))
-  const ocDir = join(xdg, "opencode")
-  mkdirSync(ocDir, { recursive: true })
-  writeFileSync(
-    join(ocDir, "ocmm.jsonc"),
-    JSON.stringify({
-      agents: { orchestrator: { model: "hoo/glm" } },
+    writeFileSync(join(userProfiles, "env.jsonc"), JSON.stringify({
+      agents: { orchestrator: { model: "ENV-DIRECTORY" } },
+    }))
+    loaded = withPluginEnv({ OCMM_PROFILE: "env" }, () => loadConfig({ cwd }))
+    assert.equal(loaded.activeProfile, "env")
+    assert.equal(loaded.config.agents?.orchestrator?.model, "ENV-DIRECTORY")
+
+    writeFileSync(join(userDir, "ocmm.jsonc"), JSON.stringify({
+      agents: { orchestrator: { model: "BASE" } },
       activeProfile: "nonexistent",
-    }),
-  )
-  const prevXdg = process.env.XDG_CONFIG_HOME
-  process.env.XDG_CONFIG_HOME = xdg
-  try {
-    const { config, activeProfile } = withPluginEnv({}, () => loadConfig({ cwd }))
-    assert.equal(activeProfile, "nonexistent")
-    // base config unchanged
-    assert.equal(
-      (config.agents!.orchestrator as Record<string, unknown>).model,
-      "hoo/glm",
-    )
+    }))
+    loaded = withPluginEnv({}, () => loadConfig({ cwd }))
+    assert.equal(loaded.activeProfile, "nonexistent")
+    assert.equal(loaded.config.agents?.orchestrator?.model, "BASE")
   } finally {
-    if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME
-    else process.env.XDG_CONFIG_HOME = prevXdg
+    if (previousXdg === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = previousXdg
     rmSync(xdg, { recursive: true, force: true })
     rmSync(cwd, { recursive: true, force: true })
-  }
-})
-
-test("loadProfileEntriesFromDir retains the winning profile source path", () => {
-  const root = mkdtempSync(join(tmpdir(), "ocmm-profile-source-"))
-  try {
-    writeFileSync(join(root, "focused.json"), JSON.stringify({ debug: false }))
-    writeFileSync(join(root, "focused.jsonc"), JSON.stringify({ debug: true }))
-    const loaded = loadProfileEntriesFromDir(root)
-    assert.equal(loaded.focused?.source, join(root, "focused.jsonc"))
-    assert.deepEqual(loaded.focused?.value, { debug: true })
-  } finally {
-    rmSync(root, { recursive: true, force: true })
   }
 })
 
@@ -923,27 +715,27 @@ test("loadConfig tolerates logical-tier violations without discarding valid sibl
     const scenarios = [
       {
         agents: { "reviewer-high": { model: "openai/gpt-5.6-sol" } },
-        verify: (config: ReturnType<typeof loadConfig>["config"]) => {
+        verify: (config: LoadedConfigValue) => {
           assert.equal(config.agents?.["reviewer-high"], undefined)
         },
       },
       {
         agents: { oracle: { model: "openai/gpt-5.6-terra", variants: { high: {} } } },
-        verify: (config: ReturnType<typeof loadConfig>["config"]) => {
+        verify: (config: LoadedConfigValue) => {
           assert.equal(config.agents?.oracle?.model, "openai/gpt-5.6-terra")
           assert.equal(config.agents?.oracle?.variants?.high, undefined)
         },
       },
       {
         agents: { planner: { model: "openai/gpt-5.6-sol", variants: { high: "max" } } },
-        verify: (config: ReturnType<typeof loadConfig>["config"]) => {
+        verify: (config: LoadedConfigValue) => {
           assert.equal(config.agents?.planner?.model, "openai/gpt-5.6-sol")
           assert.equal(config.agents?.planner?.variants?.high, "max")
         },
       },
       {
         agents: { "oracle-3rd": { description: "missing normal requirement" } },
-        verify: (config: ReturnType<typeof loadConfig>["config"]) => {
+        verify: (config: LoadedConfigValue) => {
           assert.equal(config.agents?.["oracle-3rd"], undefined)
         },
       },

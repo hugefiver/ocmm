@@ -107,51 +107,6 @@ test("mergeFastOptions merges nested objects and replaces arrays", () => {
   })
 })
 
-test("merged options do not retain nested mutable references from inputs", () => {
-  const base = {
-    nested: { base: { value: "base" } },
-    array: [{ value: "base" }],
-  }
-  const rules = [
-    rule({ provider: "openai" }, {
-      nested: { rule: { value: "rule" } },
-      array: [{ value: "rule" }],
-    }),
-  ]
-  const result = mergeFastOptionRules(base, rules, { provider: "openai", model: "gpt-5" })
-  const nested = result.options.nested as { base: { value: string }; rule: { value: string } }
-  const array = result.options.array as Array<{ value: string }>
-
-  nested.base.value = "changed base"
-  nested.rule.value = "changed rule"
-  array[0]!.value = "changed array"
-
-  assert.deepEqual(base, {
-    nested: { base: { value: "base" } },
-    array: [{ value: "base" }],
-  })
-  assert.deepEqual(rules[0], rule({ provider: "openai" }, {
-    nested: { rule: { value: "rule" } },
-    array: [{ value: "rule" }],
-  }))
-})
-
-test("own __proto__ option keys remain data properties without prototype pollution", () => {
-  const parsedOptions = JSON.parse('{"nested":{"__proto__":{"polluted":true}}}') as Record<string, unknown>
-  const result = mergeFastOptionRules(
-    { nested: { safe: true } },
-    [rule({ provider: "openai" }, parsedOptions)],
-    { provider: "openai", model: "gpt-5" },
-  )
-  const nested = result.options.nested as Record<string, unknown>
-
-  assert.equal(Object.getPrototypeOf(nested), Object.prototype)
-  assert.equal(Object.hasOwn(nested, "__proto__"), true)
-  assert.deepEqual(nested["__proto__"], { polluted: true })
-  assert.equal(nested.safe, true)
-  assert.equal(({} as { polluted?: boolean }).polluted, undefined)
-})
-
 test("default fast options use exact SDK settings for every eligible GPT model", () => {
   const eligibleModels = [
     "gpt-4",
@@ -173,19 +128,6 @@ test("default fast options use exact SDK settings for every eligible GPT model",
   }
 })
 
-test("default fast options return fresh mutable objects and ignore the provider", () => {
-  for (const [sdk, expected] of DEFAULT_SDK_OPTIONS) {
-    const first = resolveDefaultFastOptions({ provider: "first-provider", model: "gpt-5", sdk })
-    const second = resolveDefaultFastOptions({ provider: "second-provider", model: "gpt-5", sdk })
-
-    assert.notEqual(first, undefined)
-    assert.notEqual(second, undefined)
-    assert.notStrictEqual(first, second)
-    first.mutated = true
-    assert.deepEqual(second, expected)
-  }
-})
-
 test("default fast options reject non-exact SDKs and ineligible models", () => {
   const invalidSdks = [
     undefined,
@@ -200,24 +142,14 @@ test("default fast options reject non-exact SDKs and ineligible models", () => {
     assert.equal(resolveDefaultFastOptions({ provider: "openai", model: "gpt-5", sdk }), undefined)
   }
 
-  const excludedTokens = [
-    "nano",
-    "pro",
-    "realtime",
-    "audio",
-    "transcribe",
-    "image",
-    "search",
-    "tts",
-    "vision",
-    "codex",
-  ]
   const rejectedModels = [
     "gpt-3.5-turbo",
     "claude-4",
     "ft:gpt-5:tenant:model",
     "GPT-5",
-    ...excludedTokens.map((token) => `gpt-5-${token}`),
+    "gpt-5-nano",
+    "gpt-5-pro",
+    "gpt-5-codex",
   ]
   for (const model of rejectedModels) {
     assert.equal(

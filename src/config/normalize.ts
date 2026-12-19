@@ -149,7 +149,6 @@ export function normalizeShorthand(
   options?: {
     resolveAlias?: (name: string) => NormalizedShorthand | undefined
     visited?: Set<string>
-    selfName?: string
   },
 ): NormalizedShorthand | undefined {
   if (!entry) return undefined
@@ -174,13 +173,10 @@ export function normalizeShorthand(
   // alias resolution (only when no direct model config)
   if ("alias" in entry && typeof entry.alias === "string" && entry.alias) {
     const visited = options?.visited ?? new Set<string>()
-    const selfName = options?.selfName ?? entry.alias
     if (visited.has(entry.alias)) {
       const path = [...visited, entry.alias].join(" -> ")
       throw new Error(`circular alias: ${path}`)
     }
-    // avoid unused var warning - selfName used for context/debugging
-    void selfName
     const resolveAlias = options?.resolveAlias
     if (resolveAlias) {
       const target = resolveAlias(entry.alias)
@@ -212,7 +208,6 @@ export function normalizeAgentShorthand(
   const path = new Set(visited)
   path.add(name)
   return normalizeShorthand(entry, {
-    selfName: name,
     visited: path,
     resolveAlias: (target) => normalizeAgentShorthand(target, entries, path),
   })

@@ -78,6 +78,20 @@ export type ModelRequirement = {
   requiresProvider?: string[]
 }
 
+export function cloneModelRequirement(requirement: ModelRequirement): ModelRequirement {
+  return {
+    ...requirement,
+    fallbackChain: requirement.fallbackChain.map((entry) => ({
+      ...entry,
+      providers: [...entry.providers],
+      ...(entry.thinking ? { thinking: { ...entry.thinking } } : {}),
+    })),
+    ...(requirement.requiresProvider !== undefined
+      ? { requiresProvider: [...requirement.requiresProvider] }
+      : {}),
+  }
+}
+
 /** Where the route requirement was selected, before request-local overrides. */
 export type RequirementSource = "user-config" | "agent-default" | "category-default"
 

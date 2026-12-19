@@ -1,4 +1,5 @@
 import type { FastModelsConfig } from "../config/schema.ts"
+import { cloneModelRequirement } from "../shared/types.ts"
 import type {
   EffectiveModelRoute,
   FallbackEntry,
@@ -27,14 +28,6 @@ function cloneEntry(entry: FallbackEntry): FallbackEntry {
     ...entry,
     providers: [...entry.providers],
     ...(entry.thinking ? { thinking: { ...entry.thinking } } : {}),
-  }
-}
-
-function cloneRequirement(requirement: ModelRequirement): ModelRequirement {
-  return {
-    ...requirement,
-    fallbackChain: requirement.fallbackChain.map(cloneEntry),
-    ...(requirement.requiresProvider !== undefined ? { requiresProvider: [...requirement.requiresProvider] } : {}),
   }
 }
 
@@ -77,7 +70,7 @@ export function materializeSelectedPrimary(
   selectedModel: string,
 ): ModelRequirement {
   const selected = parseSelectedModelIdentity(selectedModel)
-  const cloned = cloneRequirement(requirement)
+  const cloned = cloneModelRequirement(requirement)
   if (!selected) return cloned
 
   let baselineIndex = -1

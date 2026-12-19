@@ -3,7 +3,6 @@ import { BUILTIN_AGENT_INDEX } from "../data/agents.ts"
 import {
   materializeLogicalTierProfiles,
   resolveLogicalTierBase,
-  type AgentProfileRegistrationOverrides,
   type MaterializedLogicalTierProfile,
 } from "../logical-tiers/materialize.ts"
 import { LOGICAL_TIER_ORDER } from "../logical-tiers/names.ts"
@@ -14,8 +13,6 @@ import {
   type OracleSlotName,
   type ReviewAgentIdentity,
 } from "./names.ts"
-
-export type ReviewAgentRegistrationOverrides = AgentProfileRegistrationOverrides
 
 export type ExpandedReviewAgent = MaterializedLogicalTierProfile & {
   identity: ReviewAgentIdentity
