@@ -861,7 +861,7 @@ ocmm registers OpenCode `config.command` entries for:
 
 Interactive OpenCode uses its native slash-command parser. For noninteractive `opencode run "/command args"` calls, OpenCode 1.17.9 passes the first message directly and does not parse project commands; ocmm compensates by expanding bare ocmm command text during `chat.message` and injecting the expanded command once through `system.transform`.
 
-The loop commands are command-template entry points only. They explicitly tell the model to run the loop in the current session and not claim hidden auto-continuation. The Ralph Loop runtime and related hooks are tracked as follow-up work in `docs/kb/omo-features/loops.md`.
+The loop commands are command-template entry points for running the loop in the current session. Idle continuation is controlled by `idleContinuation.enabled` and session overrides; it re-prompts on `session.idle` only while unfinished todos remain and no ESC abort has occurred.
 
 ocmm does not ship a separate `/lsp-setup` command. OpenCode already provides LSP setup guidance, while ocmm's responsibility is to register and distribute the default `lsp` MCP backed by `ocmm-lsp`. Configure external language servers through `.opencode/ocmm-lsp.json`, `.opencode/lsp.json`, or `.codex/lsp-client.json` when overrides are needed.
 
@@ -1167,32 +1167,16 @@ Required npm configuration:
 
 ### Completion proof
 
-Workflow terminal success is an intermediate signal, not release completion. The post-run checker is the completion authority: report a release complete only when its JSON receipt has `outcome: "COMPLETED"` and the command exits `0`.
-
-For a main tag push, run this from the exact released checkout after the tag and matching run exist. This is a release-stage command, not a feature-development command:
+Workflow success and the published Release are both required. Inspect the matching run and verify its lane-specific jobs:
 
 ```powershell
-pnpm --silent run check:release-completion -- --mode remote --repository hugefiver/ocmm --tag v0.6.6 --deadline-ms 5400000 --poll-ms 15000
+gh run view <run-id> --repo hugefiver/ocmm
+gh release view <tag> --repo hugefiver/ocmm
 ```
 
-Use the authorized later tag in place of `v0.6.6`. A manually dispatched run also requires its numeric `--run-id`.
+The workflow must finish successfully. The Release must be non-draft and contain every lane-required asset, including the native binaries and package archives. Do not download assets solely to recompute checksums. Keep tokens, authorization headers, and signed asset URLs out of terminal captures and chat.
 
-No local `GITHUB_TOKEN` is needed to bump, tag, push, or trigger CI. npmjs and GitHub Packages are not completion checks or proof surfaces, so the checker does not request either registry. Registry publish jobs remain in CI and their workflow job conclusions remain part of the completion contract.
-
-| Exit | Receipt outcome | Meaning |
-| --- | --- | --- |
-| `0` | `COMPLETED` | Every required surface is proven; this is the only completion outcome. |
-| `1` | `FAILED` | At least one definite identity, workflow, asset, checksum, or required content invariant failed. |
-| `2` | `UNRESOLVED` | No definite failure won, but a required surface could not be proven before the deadline. |
-
-| Lane | Required surfaces | Explicitly non-applicable surfaces |
-| --- | --- | --- |
-| Main `vX.Y.Z` tag push | Peeled tag commit; fixed `release.yml` run/attempt and exact job conclusions; exact nonempty GitHub Release assets with downloaded SHA-256 verification; and the non-draft pinned `ocmm-lsp` Release. | npmjs and GitHub Packages completion checks are skipped. |
-| LSP `ocmm-lsp-vA.B.C` | Peeled tag commit; fixed `release.yml` run/attempt and exact job conclusions; exact nonempty GitHub Release assets with downloaded SHA-256 verification. | npmjs, GitHub Packages, and pinned-LSP-release proof are skipped. |
-
-Registry publication still runs in CI, but registry metadata is outside completion proof for every lane. Keep tokens, authorization headers, registry bodies, and signed asset URLs out of terminal captures, receipts, and chat.
-
-After any partial publication, the tag is immutable: never move, delete, or recreate it, and never overwrite packages or Release assets from a workstation. Report the `FAILED` or `UNRESOLVED` receipt, preserve its bound identity, and use a separately authorized new commit/version/tag or an explicitly authorized same-identity rerun.
+After publication starts, the tag and Release assets are immutable: never move, delete, recreate, or overwrite them. Preserve the observed workflow and Release state and use a separately authorized new version or same-identity rerun when needed.
 
 ### Live integration test
 

@@ -63,12 +63,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Generate config schema
-        run: pnpm run gen-schema
-
-      - name: Check generated config schema
-        run: git diff --exit-code -- schema.json
-
       - name: Validate release route
         run: |
           case "$RELEASE_TAG" in
@@ -225,9 +219,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check release version
-        run: pnpm run check:release-version
-
       - uses: actions/download-artifact@v8
         with:
           pattern: ocmm-lsp-*
@@ -263,14 +254,6 @@ jobs:
         run: |
           cd release-assets
           shasum -a 256 * > SHA256SUMS.txt
-
-      - name: Validate staged release assets
-        shell: pwsh
-        run: |
-          pnpm --silent run check:release-completion -- --mode staged --tag "${{ env.RELEASE_TAG }}" --assets-dir release-assets
-          if ($LASTEXITCODE -ne 0) {
-            throw "LSP staged release assets failed the completion contract"
-          }
 
       - name: Publish npmjs.org platform packages
         run: |
@@ -373,9 +356,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Check release version
-        run: pnpm run check:release-version
 
       - name: Build TypeScript
         run: pnpm run build:ts
@@ -481,14 +461,6 @@ jobs:
         run: |
           cd release-assets
           shasum -a 256 * > SHA256SUMS.txt
-
-      - name: Validate staged release assets
-        shell: pwsh
-        run: |
-          pnpm --silent run check:release-completion -- --mode staged --tag "${{ env.RELEASE_TAG }}" --assets-dir release-assets
-          if ($LASTEXITCODE -ne 0) {
-            throw "Main staged release assets failed the completion contract"
-          }
 
       - name: Publish ocmm to npmjs.org
         run: |

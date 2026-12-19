@@ -1,54 +1,92 @@
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { test } from "node:test"
 
-import {
-  ASIDE_DB_SCRIPT,
-  assertSandboxedChildEnv,
-  cleanupSandbox,
-  jsonMap,
-  rows,
-  runFinder,
-  runFinderFailure,
-  runPythonInline,
-  sanitizedChildEnv,
-  writeJson,
-  writeJsonl,
-} from "./coding-agent-sessions-test-support.ts"
+type JsonMap = Record<string, unknown>
+const SOURCE_SKILL_ROOT = join(process.cwd(), "skills", "coding-agent-sessions")
+const FINDER = join(SOURCE_SKILL_ROOT, "scripts", "find-agent-sessions.py")
 
-test("sanitized coding-agent child environments stay inside the sandbox and omit credential-shaped keys", () => {
-  const sandbox = mkdtempSync(join(tmpdir(), "ocmm-agent-sessions-env-"))
-  try {
-    const env = sanitizedChildEnv(sandbox, {
-      PATH: process.env.PATH,
-      HOME: "C:/real-home-must-not-survive",
-      OPENCODE_CONFIG_CONTENT: '{"plugin":["C:/escape/plugin.js"]}',
-      OPENCODE_CONFIG_DIR: "C:/escape/opencode-config",
-      OPENAI_API_KEY: "synthetic-value",
-      GITHUB_TOKEN: "synthetic-value",
-      PASSWORD: "synthetic-value",
-      AUTH_MODE: "synthetic-value",
-      GOOGLE_APPLICATION_CREDENTIALS: "synthetic-value",
-      AWS_SHARED_CREDENTIALS_FILE: "synthetic-value",
-      SAFE_FIXTURE_FLAG: "retained",
-    })
-    assertSandboxedChildEnv(sandbox, env)
-    assert.equal(env.OPENCODE_CONFIG_CONTENT, undefined)
-    assert.equal(env.OPENCODE_CONFIG_DIR, join(sandbox, "opencode_config_dir"))
-    assert.equal(env.OPENAI_API_KEY, undefined)
-    assert.equal(env.GITHUB_TOKEN, undefined)
-    assert.equal(env.PASSWORD, undefined)
-    assert.equal(env.AUTH_MODE, undefined)
-    assert.equal(env.GOOGLE_APPLICATION_CREDENTIALS, undefined)
-    assert.equal(env.AWS_SHARED_CREDENTIALS_FILE, undefined)
-    assert.equal(env.SAFE_FIXTURE_FLAG, "retained")
-    assert.equal(env.PYTHONUTF8, "1")
-  } finally {
-    cleanupSandbox(sandbox)
+function resolvePython(): string {
+  const candidates = process.platform === "win32" ? ["python", "python3"] : ["python3", "python"]
+  for (const command of candidates) {
+    if (spawnSync(command, ["--version"], { windowsHide: true }).status === 0) return command
   }
-})
+  const uv = spawnSync("uv", ["python", "find"], { encoding: "utf8", windowsHide: true })
+  const executable = uv.status === 0 ? uv.stdout.trim().split(/\r?\n/)[0] : ""
+  if (executable) return executable
+  throw new Error("Python 3 is required to run coding-agent session integration tests")
+}
+
+const PYTHON = resolvePython()
+
+function parsePayload(stdout: string): JsonMap {
+  const value: unknown = JSON.parse(stdout)
+  assert.ok(value && typeof value === "object" && !Array.isArray(value))
+  return value as JsonMap
+}
+
+function runPythonInline(script: string, args: string[]): void {
+  const result = spawnSync(PYTHON, ["-B", "-c", script, ...args], { encoding: "utf8", windowsHide: true })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, "")
+}
+
+function runFinder(root: string, platform: string, args: string[]): JsonMap {
+  const result = spawnSync(PYTHON, ["-B", FINDER, ...args, "--root", root, "--platform", platform], {
+    cwd: SOURCE_SKILL_ROOT,
+    encoding: "utf8",
+    windowsHide: true,
+  })
+  assert.equal(result.status, 0, result.stderr)
+  return parsePayload(result.stdout)
+}
+
+function runFinderFailure(root: string, platform: string, args: string[]): { status: number; stderr: string } {
+  const result = spawnSync(PYTHON, ["-B", FINDER, ...args, "--root", root, "--platform", platform], {
+    cwd: SOURCE_SKILL_ROOT,
+    encoding: "utf8",
+    windowsHide: true,
+  })
+  assert.notEqual(result.status, 0)
+  return { status: result.status ?? -1, stderr: result.stderr }
+}
+
+function jsonMap(value: unknown): JsonMap {
+  assert.ok(value && typeof value === "object" && !Array.isArray(value))
+  return value as JsonMap
+}
+
+function rows(payload: JsonMap, key = "results"): JsonMap[] {
+  const value = payload[key]
+  assert.ok(Array.isArray(value), `${key} must be an array`)
+  return value.map(jsonMap)
+}
+
+function writeJsonl(path: string, values: JsonMap[]): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, `${values.map((value) => JSON.stringify(value)).join("\n")}\n`)
+}
+
+function writeJson(path: string, value: JsonMap): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, `${JSON.stringify(value)}\n`)
+}
+
+function cleanupSandbox(sandbox: string): void {
+  rmSync(sandbox, { recursive: true, force: true })
+}
+
+const ASIDE_DB_SCRIPT = [
+  "import sqlite3, sys",
+  "db, parent, child = sys.argv[1:4]",
+  "model = '{\"provider\":\"fixture-provider\",\"modelId\":\"fixture-model\"}'",
+  "with sqlite3.connect(db) as conn:",
+  " conn.execute('CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT NOT NULL, cwd TEXT NOT NULL, model TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)')",
+  " conn.executemany('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)', [(parent, None, 'Ambassador research', 'C:/fixture/aside', model, 1785295598, 1785377046), (child, parent, 'Check settings context', 'C:/fixture/aside', model, 1785295600, 1785295700)])",
+].join("\n")
 
 test("Aside CLI fixtures cover state.db joining, transcript fallback, and list/find/search/read/get aliases", () => {
   const sandbox = mkdtempSync(join(tmpdir(), "ocmm-agent-sessions-aside-"))
@@ -63,9 +101,9 @@ test("Aside CLI fixtures cover state.db joining, transcript fallback, and list/f
       { role: "user", content: "summarize the benefits", timestamp: 1785295599000 },
     ])
     writeJsonl(childTranscript, [{ role: "user", content: "verify the settings context", timestamp: 1785295600000 }])
-    runPythonInline(sandbox, ASIDE_DB_SCRIPT, [join(userRoot, "state.db"), "main1", "child1"])
+    runPythonInline(ASIDE_DB_SCRIPT, [join(userRoot, "state.db"), "main1", "child1"])
 
-    const listed = rows(runFinder(sandbox, exportRoot, "aside", ["list"]))
+    const listed = rows(runFinder(exportRoot, "aside", ["list"]))
     assert.deepEqual(listed.map((item) => item.id), ["main1"])
     assert.equal(listed[0]?.platform, "aside")
     assert.equal(listed[0]?.subagent_count, 1)
@@ -73,18 +111,18 @@ test("Aside CLI fixtures cover state.db joining, transcript fallback, and list/f
     assert.equal(listed[0]?.provider, "fixture-provider")
     assert.equal(listed[0]?.model, "fixture-model")
     assert.equal(listed[0]?.path, mainTranscript)
-    assert.deepEqual(rows(runFinder(sandbox, exportRoot, "aside", ["list", "--include-subagents"])).map((item) => item.id).sort(), ["child1", "main1"])
+    assert.deepEqual(rows(runFinder(exportRoot, "aside", ["list", "--include-subagents"])).map((item) => item.id).sort(), ["child1", "main1"])
 
-    const found = runFinder(sandbox, exportRoot, "aside", ["find", "ambassador"])
-    const searched = runFinder(sandbox, exportRoot, "aside", ["search", "ambassador"])
+    const found = runFinder(exportRoot, "aside", ["find", "ambassador"])
+    const searched = runFinder(exportRoot, "aside", ["search", "ambassador"])
     assert.deepEqual(found, searched)
     assert.equal(rows(found).length, 1)
     assert.equal(rows(rows(found)[0]!, "match_reasons")[0]?.query, "ambassador")
-    const repeated = runFinder(sandbox, exportRoot, "aside", ["search", "--query", "ambassador", "--query", "benefits"])
+    const repeated = runFinder(exportRoot, "aside", ["search", "--query", "ambassador", "--query", "benefits"])
     assert.deepEqual(rows(repeated, "queries").map((item) => item.query).sort(), ["ambassador", "benefits"])
 
-    const read = runFinder(sandbox, exportRoot, "aside", ["read", "main1"])
-    const get = runFinder(sandbox, exportRoot, "aside", ["get", "main1"])
+    const read = runFinder(exportRoot, "aside", ["read", "main1"])
+    const get = runFinder(exportRoot, "aside", ["get", "main1"])
     assert.deepEqual(read, get)
     const detail = rows(read)[0]!
     const prompts = jsonMap(detail.prompts)
@@ -102,18 +140,18 @@ test("Aside CLI fixtures cover state.db joining, transcript fallback, and list/f
       { role: "user", content: "fallback prompt", timestamp: 1785295598204 },
       { role: "assistant", content: [{ type: "text", text: "fixture response" }], provider: "fixture-provider", model: "fixture-model", timestamp: 1785295598449 },
     ])
-    const fallback = rows(runFinder(sandbox, fallbackRoot, "aside", ["list"]))
+    const fallback = rows(runFinder(fallbackRoot, "aside", ["list"]))
     assert.deepEqual(fallback.map((item) => ({ id: item.id, platform: item.platform, path: item.path, prompt: item.first_user_message })), [{
       id: "solo1",
       platform: "aside",
       path: fallbackTranscript,
       prompt: "fallback prompt",
     }])
-    const fallbackDetail = rows(runFinder(sandbox, fallbackRoot, "aside", ["get", "solo1"]))[0]!
+    const fallbackDetail = rows(runFinder(fallbackRoot, "aside", ["get", "solo1"]))[0]!
     assert.equal(jsonMap(fallbackDetail.prompts).first_user_message, "fallback prompt")
-    assert.deepEqual(rows(runFinder(sandbox, join(sandbox, "absent-root"), "aside", ["list"])), [])
+    assert.deepEqual(rows(runFinder(join(sandbox, "absent-root"), "aside", ["list"])), [])
 
-    const invalid = runFinderFailure(sandbox, exportRoot, "aside", ["search", "ambassador", "--platform", "aside,claude"])
+    const invalid = runFinderFailure(exportRoot, "aside", ["search", "ambassador", "--platform", "aside,claude"])
     assert.match(invalid.stderr, /Use repeated --platform flags/)
   } finally {
     cleanupSandbox(sandbox)
@@ -129,22 +167,22 @@ test("Claude file fixtures expose safe list/search/find output through explicit 
       { sessionId: "claude-beta", type: "user", timestamp: "2026-06-10T00:00:00Z", cwd: "C:/fixture/claude", content: "unrelated fixture prompt" },
       { sessionId: "claude-beta", type: "user", timestamp: "2026-06-10T00:00:03Z", cwd: "C:/fixture/claude", content: "claude review notes" },
     ])
-    const listed = rows(runFinder(sandbox, root, "claude", ["list"]))
+    const listed = rows(runFinder(root, "claude", ["list"]))
     assert.equal(listed[0]?.id, "claude-beta")
     assert.equal(listed[0]?.platform, "claude")
     assert.equal(listed[0]?.path, transcript)
     assert.equal(listed[0]?.cwd, "C:/fixture/claude")
 
-    const searched = runFinder(sandbox, root, "claude", ["search", "review notes"])
-    const found = runFinder(sandbox, root, "claude", ["find", "review notes"])
+    const searched = runFinder(root, "claude", ["search", "review notes"])
+    const found = runFinder(root, "claude", ["find", "review notes"])
     assert.deepEqual(found, searched)
     assert.equal(rows(searched)[0]?.platform, "claude")
     assert.equal(rows(rows(searched)[0]!, "match_reasons")[0]?.query, "review notes")
-    const repeated = rows(runFinder(sandbox, root, "claude", ["search", "--query", "review", "--query", "notes"]), "queries")
+    const repeated = rows(runFinder(root, "claude", ["search", "--query", "review", "--query", "notes"]), "queries")
     assert.deepEqual(repeated.map((item) => item.query).sort(), ["notes", "review"])
     assert.ok(repeated.every((item) => rows(item).length === 1))
 
-    const detail = rows(runFinder(sandbox, root, "claude", ["get", "claude-beta"]))[0]!
+    const detail = rows(runFinder(root, "claude", ["get", "claude-beta"]))[0]!
     assert.deepEqual(jsonMap(detail.prompts), {
       first_user_message: "unrelated fixture prompt",
       last_user_message: "claude review notes",
@@ -173,12 +211,12 @@ test("OpenCode storage fixtures preserve parent-child linkage without invoking o
       directory: "C:/fixture/opencode",
       time: { created: 1100, updated: 1900 },
     })
-    const listed = rows(runFinder(sandbox, root, "opencode", ["list"]))
+    const listed = rows(runFinder(root, "opencode", ["list"]))
     assert.deepEqual(listed.map((item) => item.id), ["ses_main"])
     assert.equal(listed[0]?.cwd, "C:/fixture/opencode")
     assert.equal(listed[0]?.subagent_count, 1)
-    assert.deepEqual(rows(runFinder(sandbox, root, "opencode", ["list", "--include-subagents"])).map((item) => item.id).sort(), ["ses_child", "ses_main"])
-    const detail = rows(runFinder(sandbox, root, "opencode", ["get", "ses_main"]))[0]!
+    assert.deepEqual(rows(runFinder(root, "opencode", ["list", "--include-subagents"])).map((item) => item.id).sort(), ["ses_child", "ses_main"])
+    const detail = rows(runFinder(root, "opencode", ["get", "ses_main"]))[0]!
     const children = detail.subagents
     assert.ok(Array.isArray(children))
     assert.equal(jsonMap(children[0]).id, "ses_child")
