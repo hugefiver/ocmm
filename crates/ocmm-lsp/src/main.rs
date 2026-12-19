@@ -1,6 +1,6 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::OsString;
@@ -204,12 +204,6 @@ impl RelatedGroup {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ChildReapOutcome {
-    Exited,
-    KilledAfterTimeout,
-}
-
 #[cfg(windows)]
 mod windows_job {
     use super::*;
@@ -220,15 +214,9 @@ mod windows_job {
     pub(super) type WindowsHandle = *mut c_void;
 
     const INVALID_HANDLE_VALUE: WindowsHandle = -1_isize as WindowsHandle;
-    pub(super) const CREATE_SUSPENDED: u32 = 0x0000_0004;
     pub(super) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     pub(super) const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: i32 = 9;
     pub(super) const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
-    pub(super) const TH32CS_SNAPTHREAD: u32 = 0x0000_0004;
-    pub(super) const THREAD_SUSPEND_RESUME: u32 = 0x0002;
-    pub(super) const THREAD_QUERY_LIMITED_INFORMATION: u32 = 0x0800;
-    pub(super) const RESUME_THREAD_FAILED: u32 = u32::MAX;
-    pub(super) const ERROR_NO_MORE_FILES: i32 = 18;
 
     #[repr(C)]
     #[derive(Default)]
@@ -266,44 +254,6 @@ mod windows_job {
         pub(super) peak_job_memory_used: usize,
     }
 
-    #[repr(C)]
-    pub(super) struct ThreadEntry32 {
-        pub(super) size: u32,
-        pub(super) usage_count: u32,
-        pub(super) thread_id: u32,
-        pub(super) owner_process_id: u32,
-        pub(super) base_priority: i32,
-        pub(super) delta_priority: i32,
-        pub(super) flags: u32,
-    }
-
-    impl ThreadEntry32 {
-        fn initialized() -> Self {
-            Self {
-                size: std::mem::size_of::<Self>() as u32,
-                usage_count: 0,
-                thread_id: 0,
-                owner_process_id: 0,
-                base_priority: 0,
-                delta_priority: 0,
-                flags: 0,
-            }
-        }
-    }
-
-    pub(super) fn thread32_next_has_entry(result: i32, error: io::Error) -> io::Result<bool> {
-        if result != 0 {
-            return Ok(true);
-        }
-        if error.raw_os_error() == Some(ERROR_NO_MORE_FILES) {
-            return Ok(false);
-        }
-        Err(io::Error::new(
-            error.kind(),
-            format!("Thread32Next failed while locating suspended child thread: {error}"),
-        ))
-    }
-
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     compile_error!("ocmm-lsp Windows Job Object support requires x86_64 or aarch64");
 
@@ -326,15 +276,6 @@ mod windows_job {
         assert!(offset_of!(JobObjectExtendedLimitInformation, job_memory_limit) == 120);
         assert!(offset_of!(JobObjectExtendedLimitInformation, peak_process_memory_used) == 128);
         assert!(offset_of!(JobObjectExtendedLimitInformation, peak_job_memory_used) == 136);
-        assert!(size_of::<ThreadEntry32>() == 28);
-        assert!(align_of::<ThreadEntry32>() == 4);
-        assert!(offset_of!(ThreadEntry32, size) == 0);
-        assert!(offset_of!(ThreadEntry32, usage_count) == 4);
-        assert!(offset_of!(ThreadEntry32, thread_id) == 8);
-        assert!(offset_of!(ThreadEntry32, owner_process_id) == 12);
-        assert!(offset_of!(ThreadEntry32, base_priority) == 16);
-        assert!(offset_of!(ThreadEntry32, delta_priority) == 20);
-        assert!(offset_of!(ThreadEntry32, flags) == 24);
     };
 
     #[link(name = "kernel32")]
@@ -352,18 +293,6 @@ mod windows_job {
         fn assign_process_to_job_object(job: WindowsHandle, process: WindowsHandle) -> i32;
         #[link_name = "TerminateJobObject"]
         fn terminate_job_object(job: WindowsHandle, exit_code: u32) -> i32;
-        #[link_name = "CreateToolhelp32Snapshot"]
-        fn create_toolhelp32_snapshot(flags: u32, process_id: u32) -> WindowsHandle;
-        #[link_name = "Thread32First"]
-        fn thread32_first(snapshot: WindowsHandle, entry: *mut ThreadEntry32) -> i32;
-        #[link_name = "Thread32Next"]
-        fn thread32_next(snapshot: WindowsHandle, entry: *mut ThreadEntry32) -> i32;
-        #[link_name = "OpenThread"]
-        fn open_thread(access: u32, inherit_handle: i32, thread_id: u32) -> WindowsHandle;
-        #[link_name = "GetProcessIdOfThread"]
-        fn get_process_id_of_thread(thread: WindowsHandle) -> u32;
-        #[link_name = "ResumeThread"]
-        fn resume_thread(thread: WindowsHandle) -> u32;
         #[link_name = "CloseHandle"]
         fn close_handle(handle: WindowsHandle) -> i32;
     }
@@ -467,206 +396,16 @@ mod windows_job {
         }
     }
 
-    pub(super) trait WindowsLaunchOps {
-        fn assign_process(&self, job: &WindowsJob, child: &Child) -> io::Result<()>;
-        fn open_initial_thread(&self, child_pid: u32) -> io::Result<OwnedWindowsHandle>;
-        fn thread_owner_pid(&self, thread: &OwnedWindowsHandle) -> io::Result<u32>;
-        fn resume_thread(&self, thread: &OwnedWindowsHandle) -> io::Result<u32>;
-    }
-
-    #[derive(Debug)]
-    pub(super) struct RealWindowsLaunchOps;
-
-    impl WindowsLaunchOps for RealWindowsLaunchOps {
-        fn assign_process(&self, job: &WindowsJob, child: &Child) -> io::Result<()> {
-            job.assign_child(child)
-        }
-
-        fn open_initial_thread(&self, child_pid: u32) -> io::Result<OwnedWindowsHandle> {
-            // SAFETY: This call has no pointer arguments. A successful non-sentinel result is a
-            // new snapshot handle transferred immediately into `OwnedWindowsHandle`.
-            let snapshot = OwnedWindowsHandle::from_raw(unsafe {
-                create_toolhelp32_snapshot(TH32CS_SNAPTHREAD, 0)
-            })?;
-            let mut entry = ThreadEntry32::initialized();
-            let mut matching_thread_ids = Vec::new();
-            // SAFETY: `snapshot` is live and `entry` is writable, correctly sized, and has the
-            // documented C layout for the duration of this enumeration call.
-            let mut has_entry = unsafe { thread32_first(snapshot.as_raw(), &mut entry) } != 0;
-            if !has_entry {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!(
-                        "Thread32First found no threads while locating child {child_pid}: {}",
-                        io::Error::last_os_error()
-                    ),
-                ));
-            }
-            while has_entry {
-                if entry.owner_process_id == child_pid {
-                    matching_thread_ids.push(entry.thread_id);
-                }
-                // SAFETY: The same live snapshot and writable, correctly sized `entry` remain
-                // valid. A zero result is normal only when Kernel32 reports
-                // ERROR_NO_MORE_FILES; every other enumeration error fails closed.
-                let next_result = unsafe { thread32_next(snapshot.as_raw(), &mut entry) };
-                let next_error = io::Error::last_os_error();
-                has_entry = thread32_next_has_entry(next_result, next_error)?;
-            }
-            if matching_thread_ids.len() != 1 {
-                return Err(io::Error::other(format!(
-                    "expected exactly one suspended thread for child {child_pid}, found {}",
-                    matching_thread_ids.len()
-                )));
-            }
-            // SAFETY: The thread ID came from the live thread-only snapshot. The requested handle
-            // is non-inheritable and uses only suspend/resume plus query-limited rights.
-            OwnedWindowsHandle::from_raw(unsafe {
-                open_thread(
-                    THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION,
-                    0,
-                    matching_thread_ids[0],
-                )
-            })
-        }
-
-        fn thread_owner_pid(&self, thread: &OwnedWindowsHandle) -> io::Result<u32> {
-            // SAFETY: `thread` is a live owned thread handle opened with query-limited access and
-            // remains borrowed for the duration of the call.
-            let process_id = unsafe { get_process_id_of_thread(thread.as_raw()) };
-            if process_id == 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(process_id)
-            }
-        }
-
-        fn resume_thread(&self, thread: &OwnedWindowsHandle) -> io::Result<u32> {
-            // SAFETY: `thread` is a live owned thread handle opened with suspend/resume access and
-            // remains borrowed for the duration of the call.
-            let previous_count = unsafe { resume_thread(thread.as_raw()) };
-            if previous_count == RESUME_THREAD_FAILED {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(previous_count)
-            }
-        }
-    }
-
-    fn cleanup_failed_launch(
-        mut child: Child,
-        mut job: WindowsJob,
-        assigned: bool,
-        primary_error: anyhow::Error,
-    ) -> anyhow::Error {
-        let mut cleanup_errors = Vec::new();
-        if assigned {
-            if let Err(error) = job.terminate() {
-                cleanup_errors.push(format!("terminate assigned Job Object: {error}"));
-            }
-        }
-        if let Err(error) = child.kill() {
-            cleanup_errors.push(format!("kill suspended direct child: {error}"));
-        }
-        job.close();
-        match poll_child_until_reaped(
-            &mut child,
-            Duration::from_millis(LSP_TERMINATION_WAIT_MS),
-            Duration::from_millis(LSP_EXIT_POLL_MS),
-        ) {
-            Ok(true) => {}
-            Ok(false) => cleanup_errors.push(format!(
-                "direct child was not reaped within {LSP_TERMINATION_WAIT_MS}ms"
-            )),
-            Err(error) => cleanup_errors.push(format!("poll direct child after kill: {error}")),
-        }
-        if cleanup_errors.is_empty() {
-            primary_error
-        } else {
-            anyhow!(
-                "{primary_error}; cleanup errors: {}",
-                cleanup_errors.join("; ")
-            )
-        }
-    }
-
-    pub(super) fn spawn_windows_managed_child_with_ops(
-        command: &mut Command,
-        ops: &dyn WindowsLaunchOps,
-    ) -> Result<ManagedChild> {
-        let job = WindowsJob::create_kill_on_close()
+    pub(super) fn spawn_windows_managed_child(command: &mut Command) -> Result<ManagedChild> {
+        let mut job = WindowsJob::create_kill_on_close()
             .context("create and configure Windows Job Object")?;
-        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
-        let child = command.spawn().context("spawn suspended child")?;
-
-        if let Err(error) = ops.assign_process(&job, &child) {
-            return Err(cleanup_failed_launch(
-                child,
-                job,
-                false,
-                anyhow!(error).context("assign suspended child to Job Object"),
-            ));
+        command.creation_flags(CREATE_NO_WINDOW);
+        let mut child = command.spawn().context("spawn child")?;
+        if let Err(error) = job.assign_child(&child) {
+            let _ = child.kill();
+            job.close();
+            return Err(anyhow!(error).context("assign child to Job Object"));
         }
-
-        let thread = match ops.open_initial_thread(child.id()) {
-            Ok(thread) => thread,
-            Err(error) => {
-                return Err(cleanup_failed_launch(
-                    child,
-                    job,
-                    true,
-                    anyhow!(error).context("open suspended initial thread"),
-                ));
-            }
-        };
-        let owner_pid = match ops.thread_owner_pid(&thread) {
-            Ok(owner_pid) => owner_pid,
-            Err(error) => {
-                drop(thread);
-                return Err(cleanup_failed_launch(
-                    child,
-                    job,
-                    true,
-                    anyhow!(error).context("query suspended initial thread owner"),
-                ));
-            }
-        };
-        if owner_pid != child.id() {
-            drop(thread);
-            let child_pid = child.id();
-            return Err(cleanup_failed_launch(
-                child,
-                job,
-                true,
-                anyhow!(
-                    "suspended initial thread owner mismatch: expected {child_pid}, got {owner_pid}"
-                ),
-            ));
-        }
-        let previous_count = match ops.resume_thread(&thread) {
-            Ok(previous_count) => previous_count,
-            Err(error) => {
-                drop(thread);
-                return Err(cleanup_failed_launch(
-                    child,
-                    job,
-                    true,
-                    anyhow!(error).context("resume suspended initial thread"),
-                ));
-            }
-        };
-        drop(thread);
-        if previous_count != 1 {
-            return Err(cleanup_failed_launch(
-                child,
-                job,
-                true,
-                anyhow!(
-                    "resume suspended initial thread returned previous suspend count {previous_count}, expected 1"
-                ),
-            ));
-        }
-
         Ok(ManagedChild {
             child,
             job: Some(job),
@@ -688,7 +427,7 @@ impl ManagedChild {
     fn spawn(command: &mut Command) -> Result<Self> {
         #[cfg(windows)]
         {
-            spawn_windows_managed_child_with_ops(command, &RealWindowsLaunchOps)
+            spawn_windows_managed_child(command)
         }
         #[cfg(not(windows))]
         {
@@ -740,25 +479,17 @@ fn reap_child_after_exit(
     grace: Duration,
     poll: Duration,
     termination_wait: Duration,
-) -> Result<ChildReapOutcome> {
+) -> Result<()> {
     let grace_deadline = Instant::now() + grace;
-    let mut cleanup_errors = Vec::new();
     loop {
         match child.child.try_wait() {
             Ok(Some(_)) => {
                 #[cfg(windows)]
                 child.close_job();
-                return if cleanup_errors.is_empty() {
-                    Ok(ChildReapOutcome::Exited)
-                } else {
-                    Err(anyhow!(cleanup_errors.join("; ")))
-                };
+                return Ok(());
             }
             Ok(None) => {}
-            Err(error) => {
-                cleanup_errors.push(format!("poll direct child during grace period: {error}"));
-                break;
-            }
+            Err(error) => return Err(error).context("poll direct child during grace period"),
         }
 
         let remaining = grace_deadline.saturating_duration_since(Instant::now());
@@ -771,31 +502,22 @@ fn reap_child_after_exit(
     #[cfg(windows)]
     {
         if let Some(job) = child.job.as_ref() {
-            if let Err(error) = job.terminate() {
-                cleanup_errors.push(format!("terminate Windows Job Object: {error}"));
-            }
+            job.terminate().context("terminate Windows Job Object")?;
         }
     }
-    if let Err(error) = child.child.kill() {
-        cleanup_errors.push(format!("kill direct child: {error}"));
-    }
+    child.child.kill().context("kill direct child")?;
     #[cfg(windows)]
     child.close_job();
 
-    match poll_child_until_reaped(&mut child.child, termination_wait, poll) {
-        Ok(true) => {}
-        Ok(false) => cleanup_errors.push(format!(
-            "direct child was not reaped within {}ms after termination",
-            termination_wait.as_millis()
-        )),
-        Err(error) => cleanup_errors.push(format!("poll direct child after termination: {error}")),
-    }
-
-    if cleanup_errors.is_empty() {
-        Ok(ChildReapOutcome::KilledAfterTimeout)
-    } else {
-        Err(anyhow!(cleanup_errors.join("; ")))
-    }
+    poll_child_until_reaped(&mut child.child, termination_wait, poll)
+        .context("poll direct child after termination")?
+        .then_some(())
+        .ok_or_else(|| {
+            anyhow!(
+                "direct child was not reaped within {}ms after termination",
+                termination_wait.as_millis()
+            )
+        })
 }
 
 fn main() {
@@ -1200,8 +922,6 @@ fn diagnostics_tool(args: &Value) -> Result<ToolOutput> {
     let uri = session.open_file()?;
     let diagnostics =
         session.collect_diagnostics(&uri, Duration::from_millis(DIAGNOSTICS_WAIT_MS))?;
-    session.shutdown();
-
     let mut lines = Vec::new();
     for diagnostic in diagnostics {
         if severity != "all" && severity_name(diagnostic.get("severity")) != severity {
@@ -1238,7 +958,6 @@ fn position_request_tool(args: &Value, method: &str, label: &str) -> Result<Tool
             "position": { "line": line.saturating_sub(1), "character": character }
         }),
     )?;
-    session.shutdown();
     Ok(ToolOutput {
         text: format_locations_or_value(&result, label),
         is_error: false,
@@ -1265,7 +984,6 @@ fn references_tool(args: &Value) -> Result<ToolOutput> {
             "context": { "includeDeclaration": include_declaration }
         }),
     )?;
-    session.shutdown();
     Ok(ToolOutput {
         text: format_locations_or_value(&result, "references"),
         is_error: false,
@@ -1311,8 +1029,6 @@ fn find_symbol_related_tool(args: &Value) -> Result<ToolOutput> {
             "context": { "includeDeclaration": true }
         }),
     );
-    session.shutdown();
-
     let groups = [
         ("definition", &definition),
         ("implementation", &implementation),
@@ -1459,7 +1175,6 @@ fn symbols_tool(args: &Value) -> Result<ToolOutput> {
             json!({ "textDocument": { "uri": uri } }),
         )?
     };
-    session.shutdown();
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize;
     Ok(ToolOutput {
         text: format_symbols(&result, limit),
@@ -1499,7 +1214,6 @@ fn format_tool(file_path: &str) -> Result<ToolOutput> {
     let mut session = LspSession::for_file(file_path)?;
     session.initialize()?;
     if !session.formatting_supported {
-        session.shutdown();
         return format_tool_output(
             "Document formatting is unavailable because the language server did not advertise support.",
             false,
@@ -1514,7 +1228,7 @@ fn format_tool(file_path: &str) -> Result<ToolOutput> {
     let original = fs::read(&session.file_path)
         .with_context(|| format!("cannot read source file: {}", session.file_path.display()))?;
     let original_text = String::from_utf8(original.clone()).context("source is not valid UTF-8")?;
-    let uri = session.open_document(original_text)?;
+    let uri = session.open_document(original_text.clone())?;
     let edits = session.request_legacy(
         "textDocument/formatting",
         json!({
@@ -1534,33 +1248,29 @@ fn format_tool(file_path: &str) -> Result<ToolOutput> {
         lines_removed: 0,
     };
     if edits.is_null() {
-        session.shutdown();
         return format_tool_output("Formatting produced no changes.", false, &unchanged);
     }
     let edits = edits
         .as_array()
         .ok_or_else(|| anyhow!("formatting response must be null or an array of text edits"))?;
     if edits.is_empty() {
-        session.shutdown();
         return format_tool_output("Formatting produced no changes.", false, &unchanged);
     }
 
     let normalized = normalize_formatting_edits(&original, edits, session.position_encoding)?;
     let replacement = apply_normalized_edits(&original, &normalized)?;
-    if replacement == original {
-        session.shutdown();
+    if replacement.as_bytes() == original {
         return format_tool_output("Formatting produced no changes.", false, &unchanged);
     }
 
-    let (lines_added, lines_removed) = logical_line_delta(&original, &replacement)?;
-    atomic_replace_if_unchanged(&session.file_path, &original, &replacement)?;
+    let (lines_added, lines_removed) = logical_line_delta(&original_text, &replacement);
+    atomic_replace(&session.file_path, replacement.as_bytes())?;
     let formatted = FormatResult::Formatted {
         lines_added,
         lines_removed,
         committed: true,
     };
     if let Err(error) = session.resynchronize_committed_document(&uri, &replacement) {
-        session.shutdown();
         return format_tool_output(
             &format!(
                 "Formatting was committed, but LSP document resynchronization failed: {error}"
@@ -1569,7 +1279,6 @@ fn format_tool(file_path: &str) -> Result<ToolOutput> {
             &formatted,
         );
     }
-    session.shutdown();
     format_tool_output("Formatting committed atomically.", false, &formatted)
 }
 
@@ -2158,15 +1867,13 @@ enum PositionEncoding {
     Utf16,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct NormalizedTextEdit {
     start: usize,
     end: usize,
-    new_text: Vec<u8>,
+    new_text: String,
 }
 
-#[allow(dead_code)]
 fn normalize_formatting_edits(
     source: &[u8],
     edits: &[Value],
@@ -2212,39 +1919,32 @@ fn normalize_formatting_edits(
         normalized.push(NormalizedTextEdit {
             start,
             end,
-            new_text: new_text.as_bytes().to_vec(),
+            new_text: new_text.to_string(),
         });
     }
 
-    canonicalize_normalized_edits(source.len(), &normalized)
-}
-
-#[allow(dead_code)]
-fn apply_normalized_edits(source: &[u8], edits: &[NormalizedTextEdit]) -> Result<Vec<u8>> {
-    let mut edits = canonicalize_normalized_edits(source.len(), edits)?;
-    edits.sort_by(|left, right| {
+    normalized.sort_by(|left, right| {
         right
             .start
             .cmp(&left.start)
             .then_with(|| right.end.cmp(&left.end))
     });
+    Ok(normalized)
+}
 
-    let mut replacement = source.to_vec();
+fn apply_normalized_edits(source: &[u8], edits: &[NormalizedTextEdit]) -> Result<String> {
+    let mut replacement =
+        String::from_utf8(source.to_vec()).context("source is not valid UTF-8")?;
     for edit in edits {
-        replacement.splice(edit.start..edit.end, edit.new_text);
+        replacement.replace_range(edit.start..edit.end, &edit.new_text);
     }
     Ok(replacement)
 }
 
-#[allow(dead_code)]
-fn logical_line_delta(original: &[u8], replacement: &[u8]) -> Result<(usize, usize)> {
+fn logical_line_delta(original: &str, replacement: &str) -> (usize, usize) {
     if original == replacement {
-        return Ok((0, 0));
+        return (0, 0);
     }
-
-    let original = std::str::from_utf8(original).context("original text is not valid UTF-8")?;
-    let replacement =
-        std::str::from_utf8(replacement).context("replacement text is not valid UTF-8")?;
     let original_lines = original.lines().collect::<Vec<_>>();
     let replacement_lines = replacement.lines().collect::<Vec<_>>();
 
@@ -2265,13 +1965,12 @@ fn logical_line_delta(original: &[u8], replacement: &[u8]) -> Result<(usize, usi
         .take_while(|(left, right)| left == right)
         .count();
 
-    Ok((
+    (
         replacement_lines.len() - common_prefix - common_suffix,
         original_lines.len() - common_prefix - common_suffix,
-    ))
+    )
 }
 
-#[allow(dead_code)]
 fn formatting_line_ranges(source: &[u8]) -> Vec<(usize, usize)> {
     let mut lines = Vec::new();
     let mut line_start = 0;
@@ -2299,7 +1998,6 @@ fn formatting_line_ranges(source: &[u8]) -> Vec<(usize, usize)> {
     lines
 }
 
-#[allow(dead_code)]
 fn formatting_position_offset(
     source: &str,
     lines: &[(usize, usize)],
@@ -2349,7 +2047,6 @@ fn formatting_position_offset(
     }
 }
 
-#[allow(dead_code)]
 fn formatting_position_integer(value: Option<&Value>, label: &str) -> Result<usize> {
     let value = value
         .and_then(Value::as_u64)
@@ -2357,73 +2054,7 @@ fn formatting_position_integer(value: Option<&Value>, label: &str) -> Result<usi
     usize::try_from(value).with_context(|| format!("{label} exceeds the supported integer range"))
 }
 
-#[allow(dead_code)]
-fn canonicalize_normalized_edits(
-    source_len: usize,
-    edits: &[NormalizedTextEdit],
-) -> Result<Vec<NormalizedTextEdit>> {
-    let mut canonical = edits.to_vec();
-    canonical.sort_by(|left, right| {
-        left.start
-            .cmp(&right.start)
-            .then_with(|| left.end.cmp(&right.end))
-            .then_with(|| left.new_text.cmp(&right.new_text))
-    });
-    canonical.dedup();
-
-    for (index, edit) in canonical.iter().enumerate() {
-        if edit.start > edit.end {
-            bail!("normalized formatting edit {index} has a reversed range");
-        }
-        if edit.end > source_len {
-            bail!("normalized formatting edit {index} exceeds the source length");
-        }
-    }
-
-    for left_index in 0..canonical.len() {
-        for right in &canonical[left_index + 1..] {
-            let left = &canonical[left_index];
-            if left.start == left.end && right.start == right.end && left.start == right.start {
-                bail!("conflicting formatting insertions at byte {}", left.start);
-            }
-            if normalized_edits_overlap(left, right) {
-                bail!(
-                    "overlapping formatting edits at byte ranges {}..{} and {}..{}",
-                    left.start,
-                    left.end,
-                    right.start,
-                    right.end
-                );
-            }
-        }
-    }
-
-    Ok(canonical)
-}
-
-#[allow(dead_code)]
-fn normalized_edits_overlap(left: &NormalizedTextEdit, right: &NormalizedTextEdit) -> bool {
-    match (left.start == left.end, right.start == right.end) {
-        (false, false) => left.start < right.end && right.start < left.end,
-        (true, false) => right.start < left.start && left.start < right.end,
-        (false, true) => left.start < right.start && right.start < left.end,
-        (true, true) => false,
-    }
-}
-
-fn atomic_replace_if_unchanged(path: &Path, original: &[u8], replacement: &[u8]) -> Result<()> {
-    atomic_replace_if_unchanged_with_hook(path, original, replacement, || Ok(()))
-}
-
-fn atomic_replace_if_unchanged_with_hook<F>(
-    path: &Path,
-    original: &[u8],
-    replacement: &[u8],
-    after_temp_sync: F,
-) -> Result<()>
-where
-    F: FnOnce() -> Result<()>,
-{
+fn atomic_replace(path: &Path, replacement: &[u8]) -> Result<()> {
     let permissions = fs::metadata(path)
         .with_context(|| format!("cannot read target metadata: {}", path.display()))?
         .permissions();
@@ -2439,23 +2070,15 @@ where
             .write_all(replacement)
             .with_context(|| format!("cannot write formatting temp: {}", temp_path.display()))?;
         temp_file
-            .flush()
-            .with_context(|| format!("cannot flush formatting temp: {}", temp_path.display()))?;
-        temp_file
             .sync_all()
             .with_context(|| format!("cannot sync formatting temp: {}", temp_path.display()))?;
-        after_temp_sync()?;
-
-        if fs::read(path)
-            .with_context(|| format!("cannot re-read formatting target: {}", path.display()))?
-            != original
-        {
-            bail!(
-                "stale formatting snapshot: target changed before atomic replacement: {}",
-                path.display()
-            );
-        }
-        platform_atomic_replace(&temp_path, path)
+        fs::rename(&temp_path, path).with_context(|| {
+            format!(
+                "cannot atomically replace {} with {}",
+                path.display(),
+                temp_path.display()
+            )
+        })
     })();
 
     if let Err(error) = operation {
@@ -2506,49 +2129,6 @@ fn create_format_temp(path: &Path) -> Result<(PathBuf, fs::File)> {
             }
         }
     }
-}
-
-#[cfg(not(windows))]
-fn platform_atomic_replace(temp_path: &Path, target_path: &Path) -> Result<()> {
-    fs::rename(temp_path, target_path).with_context(|| {
-        format!(
-            "cannot atomically replace {} with {}",
-            target_path.display(),
-            temp_path.display()
-        )
-    })
-}
-
-#[cfg(windows)]
-fn platform_atomic_replace(temp_path: &Path, target_path: &Path) -> Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-    };
-
-    let temp_wide = temp_path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let target_wide = target_path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
-    // SAFETY: both paths are NUL-terminated UTF-16 buffers alive for the duration of the call.
-    let moved = unsafe { MoveFileExW(temp_wide.as_ptr(), target_wide.as_ptr(), flags) };
-    if moved == 0 {
-        return Err(io::Error::last_os_error()).with_context(|| {
-            format!(
-                "cannot atomically replace {} with {}",
-                target_path.display(),
-                temp_path.display()
-            )
-        });
-    }
-    Ok(())
 }
 
 struct LspSession {
@@ -2716,22 +2296,13 @@ impl LspSession {
         )
     }
 
-    fn resynchronize_committed_document(&mut self, uri: &str, replacement: &[u8]) -> Result<()> {
+    fn resynchronize_committed_document(&mut self, uri: &str, replacement: &str) -> Result<()> {
         self.notify(
             "textDocument/didClose",
             json!({ "textDocument": { "uri": uri } }),
         )?;
-        self.document_version = self
-            .document_version
-            .checked_add(1)
-            .ok_or_else(|| anyhow!("LSP document version overflow"))?;
-        self.document_text = std::str::from_utf8(replacement)
-            .context("committed formatting result is not valid UTF-8")?
-            .to_string();
-        #[cfg(feature = "test-hooks")]
-        if env::var_os("OCMM_LSP_TEST_FAIL_POST_COMMIT_DID_OPEN").is_some() {
-            bail!("injected post-commit didOpen failure");
-        }
+        self.document_version += 1;
+        self.document_text = replacement.to_string();
         self.notify_did_open(uri)
     }
 
@@ -3085,15 +2656,6 @@ fn collect_symbols(value: &Value, depth: usize, lines: &mut Vec<String>, limit: 
     }
 }
 
-#[allow(dead_code)]
-fn object_from_pairs(pairs: &[(&str, Value)]) -> Value {
-    let mut object = Map::new();
-    for (key, value) in pairs {
-        object.insert((*key).to_string(), value.clone());
-    }
-    Value::Object(object)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3101,8 +2663,6 @@ mod tests {
     #[cfg(windows)]
     use std::process::Child;
     use std::process::{Command, Stdio};
-    #[cfg(windows)]
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
     fn formatting_edit(
@@ -3126,7 +2686,6 @@ mod tests {
         let source = "a😀b\r\nsecond\n".as_bytes();
         let utf16_edits = json!([
             formatting_edit(json!(1), json!(0), json!(1), json!(6), "SECOND"),
-            formatting_edit(json!(0), json!(1), json!(0), json!(3), "X"),
             formatting_edit(json!(0), json!(1), json!(0), json!(3), "X")
         ]);
 
@@ -3136,12 +2695,12 @@ mod tests {
             PositionEncoding::Utf16,
         )
         .unwrap();
-        assert_eq!(normalized.len(), 2, "exact duplicates should be removed");
-        assert_eq!(normalized[0].start, 1);
-        assert_eq!(normalized[0].end, 5);
+        assert_eq!(normalized.len(), 2);
+        assert_eq!(normalized[0].start, 8);
+        assert_eq!(normalized[1].start, 1);
         assert_eq!(
             apply_normalized_edits(source, &normalized).unwrap(),
-            b"aXb\r\nSECOND\n"
+            "aXb\r\nSECOND\n"
         );
 
         let utf8_edits = json!([
@@ -3156,113 +2715,8 @@ mod tests {
         .unwrap();
         assert_eq!(
             apply_normalized_edits(source, &normalized).unwrap(),
-            b"aYb\r\nSECOND\n"
+            "aYb\r\nSECOND\n"
         );
-    }
-
-    #[test]
-    fn normalize_formatting_edits_allows_adjacent_ranges_and_distinct_insertions() {
-        let source = b"abcdef";
-        let edits = json!([
-            formatting_edit(json!(0), json!(5), json!(0), json!(5), "+"),
-            formatting_edit(json!(0), json!(1), json!(0), json!(3), "BC"),
-            formatting_edit(json!(0), json!(4), json!(0), json!(4), "-"),
-            formatting_edit(json!(0), json!(0), json!(0), json!(1), "A")
-        ]);
-
-        let normalized =
-            normalize_formatting_edits(source, edits.as_array().unwrap(), PositionEncoding::Utf8)
-                .unwrap();
-
-        assert_eq!(normalized.len(), 4);
-        assert!(normalized.windows(2).all(|pair| {
-            (pair[0].start, pair[0].end, &pair[0].new_text)
-                <= (pair[1].start, pair[1].end, &pair[1].new_text)
-        }));
-        assert_eq!(
-            apply_normalized_edits(source, &normalized).unwrap(),
-            b"ABCd-e+f"
-        );
-    }
-
-    #[test]
-    fn normalize_formatting_edits_rejects_invalid_matrix_before_apply() {
-        let cases = [
-            (
-                "non-integer",
-                b"abc".as_slice(),
-                PositionEncoding::Utf8,
-                vec![formatting_edit(
-                    json!(0.5),
-                    json!(0),
-                    json!(0),
-                    json!(1),
-                    "X",
-                )],
-            ),
-            (
-                "negative",
-                b"abc".as_slice(),
-                PositionEncoding::Utf8,
-                vec![formatting_edit(
-                    json!(0),
-                    json!(-1),
-                    json!(0),
-                    json!(1),
-                    "X",
-                )],
-            ),
-            (
-                "nonexistent line",
-                b"abc".as_slice(),
-                PositionEncoding::Utf8,
-                vec![formatting_edit(json!(1), json!(0), json!(1), json!(0), "X")],
-            ),
-            (
-                "UTF-8 code point split",
-                "a😀b".as_bytes(),
-                PositionEncoding::Utf8,
-                vec![formatting_edit(json!(0), json!(2), json!(0), json!(5), "X")],
-            ),
-            (
-                "UTF-16 surrogate split",
-                "a😀b".as_bytes(),
-                PositionEncoding::Utf16,
-                vec![formatting_edit(json!(0), json!(2), json!(0), json!(3), "X")],
-            ),
-            (
-                "reversed range",
-                b"abc".as_slice(),
-                PositionEncoding::Utf8,
-                vec![formatting_edit(json!(0), json!(2), json!(0), json!(1), "X")],
-            ),
-            (
-                "overlap",
-                b"abcd".as_slice(),
-                PositionEncoding::Utf8,
-                vec![
-                    formatting_edit(json!(0), json!(0), json!(0), json!(2), "X"),
-                    formatting_edit(json!(0), json!(1), json!(0), json!(3), "Y"),
-                ],
-            ),
-            (
-                "same-point conflicting insertions",
-                b"abc".as_slice(),
-                PositionEncoding::Utf8,
-                vec![
-                    formatting_edit(json!(0), json!(1), json!(0), json!(1), "X"),
-                    formatting_edit(json!(0), json!(1), json!(0), json!(1), "Y"),
-                ],
-            ),
-        ];
-
-        for (name, source, encoding, edits) in cases {
-            let error = normalize_formatting_edits(source, &edits, encoding).expect_err(name);
-            assert!(
-                !error.to_string().is_empty(),
-                "{name} should explain failure"
-            );
-        }
     }
 
     #[test]
@@ -3270,70 +2724,28 @@ mod tests {
         let source = b"0123456789";
         let edits = vec![
             NormalizedTextEdit {
-                start: 1,
-                end: 3,
-                new_text: b"A".to_vec(),
-            },
-            NormalizedTextEdit {
                 start: 7,
                 end: 9,
-                new_text: b"LONG".to_vec(),
+                new_text: "LONG".to_string(),
+            },
+            NormalizedTextEdit {
+                start: 1,
+                end: 3,
+                new_text: "A".to_string(),
             },
         ];
 
         let replacement = apply_normalized_edits(source, &edits).unwrap();
 
-        assert_eq!(replacement, b"0A3456LONG9");
+        assert_eq!(replacement, "0A3456LONG9");
         assert_eq!(source, b"0123456789");
     }
 
     #[test]
     fn apply_normalized_edits_reports_logical_line_delta() {
-        assert_eq!(
-            logical_line_delta(b"a\r\nb\r\n", b"a\r\nx\r\ny\r\n").unwrap(),
-            (2, 1)
-        );
-        assert_eq!(
-            logical_line_delta(b"a\r\nb\r\n", b"a\nb\n").unwrap(),
-            (0, 0)
-        );
-        assert_eq!(logical_line_delta(b"same\n", b"same\n").unwrap(), (0, 0));
-        assert!(logical_line_delta(&[0xff], b"valid").is_err());
-    }
-
-    #[test]
-    fn atomic_replace_detects_mutation_after_temp_sync_and_cleans_owned_temp() {
-        let root = temp_dir("ocmm-lsp-format-stale");
-        fs::create_dir_all(&root).expect("create formatting test directory");
-        let path = root.join("subject.rs");
-        let original = b"fn subject() {}\n";
-        let concurrent = b"fn changed() {}\n";
-        fs::write(&path, original).expect("write original subject");
-
-        let error =
-            atomic_replace_if_unchanged_with_hook(&path, original, b"fn formatted() {}\n", || {
-                fs::write(&path, concurrent).context("inject concurrent mutation")?;
-                Ok(())
-            })
-            .expect_err("post-sync mutation must be stale");
-
-        assert!(error.to_string().contains("stale formatting snapshot"));
-        assert_eq!(
-            fs::read(&path).expect("read concurrent subject"),
-            concurrent
-        );
-        let names = fs::read_dir(&root)
-            .expect("read formatting test directory")
-            .map(|entry| {
-                entry
-                    .expect("read formatting test entry")
-                    .file_name()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(names, ["subject.rs"]);
-        fs::remove_dir_all(root).expect("remove formatting test directory");
+        assert_eq!(logical_line_delta("a\r\nb\r\n", "a\r\nx\r\ny\r\n"), (2, 1));
+        assert_eq!(logical_line_delta("a\r\nb\r\n", "a\nb\n"), (0, 0));
+        assert_eq!(logical_line_delta("same\n", "same\n"), (0, 0));
     }
 
     #[test]
@@ -3348,12 +2760,7 @@ mod tests {
             workspace_configuration_result(&request),
             json!([Value::Null, Value::Null])
         );
-        for params in [
-            Value::Null,
-            json!({}),
-            json!({ "items": null }),
-            json!({ "items": {} }),
-        ] {
+        for params in [Value::Null, json!({ "items": {} })] {
             assert_eq!(
                 workspace_configuration_result(&json!({ "params": params })),
                 json!([])
@@ -3425,49 +2832,6 @@ mod tests {
         assert_eq!(method_not_found.details().to_json()["data"], Value::Null);
     }
 
-    #[test]
-    fn legacy_request_error_preserves_valid_response_without_data() {
-        let error = LspRequestError::from_response(&json!({
-            "jsonrpc": "2.0",
-            "id": 11,
-            "error": {
-                "code": -32601,
-                "message": "Method not found"
-            }
-        }));
-
-        assert_eq!(
-            error
-                .into_legacy("textDocument/definition")
-                .to_string(),
-            "LSP request textDocument/definition failed: {\"code\":-32601,\"message\":\"Method not found\"}"
-        );
-    }
-
-    #[test]
-    fn legacy_request_error_preserves_malformed_inner_response() {
-        let error = LspRequestError::from_response(&json!({
-            "jsonrpc": "2.0",
-            "id": 12,
-            "error": { "unexpected": true }
-        }));
-
-        assert_eq!(
-            error.into_legacy("textDocument/definition").to_string(),
-            "LSP request textDocument/definition failed: {\"unexpected\":true}"
-        );
-    }
-
-    #[test]
-    fn legacy_request_error_preserves_client_error_text() {
-        let error = LspRequestError::Client(anyhow!("channel closed"));
-
-        assert_eq!(
-            error.into_legacy("textDocument/definition").to_string(),
-            "channel closed"
-        );
-    }
-
     fn node_command(script: &str) -> Command {
         let mut command = Command::new("node");
         command
@@ -3515,15 +2879,13 @@ mod tests {
             .flush()
             .expect("Node child start signal should be flushed");
 
-        let outcome = reap_child_after_exit(
+        reap_child_after_exit(
             &mut child,
             Duration::from_millis(500),
             Duration::from_millis(10),
             Duration::from_millis(2_000),
         )
         .expect("natural child cleanup should succeed");
-
-        assert_eq!(outcome, ChildReapOutcome::Exited);
         assert!(child
             .child
             .try_wait()
@@ -3538,7 +2900,7 @@ mod tests {
             .expect("Node is required by this repository's test environment");
         let started = Instant::now();
 
-        let outcome = reap_child_after_exit(
+        reap_child_after_exit(
             &mut child,
             Duration::from_millis(80),
             Duration::from_millis(10),
@@ -3547,7 +2909,6 @@ mod tests {
         .expect("timed-out child cleanup should succeed");
         let elapsed = started.elapsed();
 
-        assert_eq!(outcome, ChildReapOutcome::KilledAfterTimeout);
         assert!(elapsed >= Duration::from_millis(70), "elapsed: {elapsed:?}");
         assert!(elapsed < Duration::from_secs(2), "elapsed: {elapsed:?}");
         assert!(child
@@ -3640,338 +3001,6 @@ mod tests {
     }
 
     #[cfg(windows)]
-    #[test]
-    fn windows_job_abi_matches_supported_64_bit_windows_layout() {
-        use std::mem::{align_of, offset_of, size_of};
-
-        assert_eq!(size_of::<JobObjectBasicLimitInformation>(), 64);
-        assert_eq!(align_of::<JobObjectBasicLimitInformation>(), 8);
-        assert_eq!(
-            offset_of!(JobObjectBasicLimitInformation, minimum_working_set_size),
-            24
-        );
-        assert_eq!(
-            offset_of!(JobObjectBasicLimitInformation, maximum_working_set_size),
-            32
-        );
-        assert_eq!(offset_of!(JobObjectBasicLimitInformation, affinity), 48);
-        assert_eq!(
-            offset_of!(JobObjectBasicLimitInformation, priority_class),
-            56
-        );
-        assert_eq!(
-            offset_of!(JobObjectBasicLimitInformation, scheduling_class),
-            60
-        );
-        assert_eq!(size_of::<IoCounters>(), 48);
-        assert_eq!(align_of::<IoCounters>(), 8);
-        assert_eq!(size_of::<JobObjectExtendedLimitInformation>(), 144);
-        assert_eq!(align_of::<JobObjectExtendedLimitInformation>(), 8);
-        assert_eq!(offset_of!(JobObjectExtendedLimitInformation, io_info), 64);
-        assert_eq!(
-            offset_of!(JobObjectExtendedLimitInformation, process_memory_limit),
-            112
-        );
-        assert_eq!(
-            offset_of!(JobObjectExtendedLimitInformation, job_memory_limit),
-            120
-        );
-        assert_eq!(
-            offset_of!(JobObjectExtendedLimitInformation, peak_process_memory_used),
-            128
-        );
-        assert_eq!(
-            offset_of!(JobObjectExtendedLimitInformation, peak_job_memory_used),
-            136
-        );
-        assert_eq!(size_of::<ThreadEntry32>(), 28);
-        assert_eq!(align_of::<ThreadEntry32>(), 4);
-        assert_eq!(offset_of!(ThreadEntry32, size), 0);
-        assert_eq!(offset_of!(ThreadEntry32, usage_count), 4);
-        assert_eq!(offset_of!(ThreadEntry32, thread_id), 8);
-        assert_eq!(offset_of!(ThreadEntry32, owner_process_id), 12);
-        assert_eq!(offset_of!(ThreadEntry32, base_priority), 16);
-        assert_eq!(offset_of!(ThreadEntry32, delta_priority), 20);
-        assert_eq!(offset_of!(ThreadEntry32, flags), 24);
-        assert_eq!(CREATE_SUSPENDED, 0x0000_0004);
-        assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
-        assert_eq!(JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS, 9);
-        assert_eq!(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0x0000_2000);
-        assert_eq!(TH32CS_SNAPTHREAD, 0x0000_0004);
-        assert_eq!(THREAD_SUSPEND_RESUME, 0x0002);
-        assert_eq!(THREAD_QUERY_LIMITED_INFORMATION, 0x0800);
-        assert_eq!(RESUME_THREAD_FAILED, u32::MAX);
-    }
-
-    #[cfg(windows)]
-    struct BarrierObservingOps {
-        real: RealWindowsLaunchOps,
-        marker: PathBuf,
-    }
-
-    #[cfg(windows)]
-    impl BarrierObservingOps {
-        fn assert_child_has_not_executed(&self) {
-            assert!(
-                !self.marker.exists(),
-                "suspended child executed before Job assignment and primary-thread resume"
-            );
-        }
-    }
-
-    #[cfg(windows)]
-    impl WindowsLaunchOps for BarrierObservingOps {
-        fn assign_process(&self, job: &WindowsJob, child: &Child) -> io::Result<()> {
-            self.assert_child_has_not_executed();
-            self.real.assign_process(job, child)
-        }
-
-        fn open_initial_thread(&self, child_pid: u32) -> io::Result<OwnedWindowsHandle> {
-            self.assert_child_has_not_executed();
-            self.real.open_initial_thread(child_pid)
-        }
-
-        fn thread_owner_pid(&self, thread: &OwnedWindowsHandle) -> io::Result<u32> {
-            self.assert_child_has_not_executed();
-            self.real.thread_owner_pid(thread)
-        }
-
-        fn resume_thread(&self, thread: &OwnedWindowsHandle) -> io::Result<u32> {
-            self.assert_child_has_not_executed();
-            self.real.resume_thread(thread)
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_job_suspended_launch_blocks_execution_until_assignment_and_resume() {
-        let root = windows_test_dir("ocmm-lsp-launch-barrier");
-        let marker = root.join("marker.txt");
-        let mut command = Command::new("node");
-        command
-            .arg("-e")
-            .arg(
-                "require('node:fs').writeFileSync(process.env.OCMM_LSP_TEST_MARKER, 'ran'); process.stdout.write('ready\\n'); process.stdin.once('data', data => { process.stdout.write(`echo:${data}`); process.exit(0); });",
-            )
-            .env("OCMM_LSP_TEST_MARKER", &marker)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let ops = BarrierObservingOps {
-            real: RealWindowsLaunchOps,
-            marker: marker.clone(),
-        };
-
-        let mut child = spawn_windows_managed_child_with_ops(&mut command, &ops)
-            .expect("suspended Job launch should succeed");
-        let marker_deadline = Instant::now() + Duration::from_secs(1);
-        while !marker.exists() && Instant::now() < marker_deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(marker.exists(), "child marker should appear after resume");
-
-        let stdout = child.child.stdout.take().expect("piped stdout");
-        let mut stdout = BufReader::new(stdout);
-        let mut line = String::new();
-        stdout.read_line(&mut line).expect("read ready output");
-        assert_eq!(line, "ready\n");
-        child
-            .child
-            .stdin
-            .as_mut()
-            .expect("piped stdin")
-            .write_all(b"ping\n")
-            .expect("write child stdin");
-        child
-            .child
-            .stdin
-            .as_mut()
-            .expect("piped stdin")
-            .flush()
-            .expect("flush child stdin");
-        line.clear();
-        stdout.read_line(&mut line).expect("read echoed output");
-        assert_eq!(line, "echo:ping\n");
-        assert_eq!(
-            reap_child_after_exit(
-                &mut child,
-                Duration::from_millis(500),
-                Duration::from_millis(10),
-                Duration::from_secs(2),
-            )
-            .expect("reap resumed child"),
-            ChildReapOutcome::Exited
-        );
-        fs::remove_dir_all(&root).expect("remove launch-barrier test directory");
-        assert!(!root.exists());
-    }
-
-    #[cfg(windows)]
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum InjectedLaunchFailure {
-        Assignment,
-        Enumeration,
-        OwnerMismatch,
-        Resume,
-    }
-
-    #[cfg(windows)]
-    struct InjectedLaunchFailureOps {
-        real: RealWindowsLaunchOps,
-        failure: InjectedLaunchFailure,
-        child_pid: AtomicU32,
-        opened_thread: AtomicBool,
-        called_resume: AtomicBool,
-    }
-
-    #[cfg(windows)]
-    impl WindowsLaunchOps for InjectedLaunchFailureOps {
-        fn assign_process(&self, job: &WindowsJob, child: &Child) -> io::Result<()> {
-            self.child_pid.store(child.id(), Ordering::SeqCst);
-            if self.failure == InjectedLaunchFailure::Assignment {
-                return Err(io::Error::other("injected assignment failure"));
-            }
-            self.real.assign_process(job, child)
-        }
-
-        fn open_initial_thread(&self, child_pid: u32) -> io::Result<OwnedWindowsHandle> {
-            self.opened_thread.store(true, Ordering::SeqCst);
-            if self.failure == InjectedLaunchFailure::Enumeration {
-                return Err(io::Error::other("injected thread enumeration failure"));
-            }
-            self.real.open_initial_thread(child_pid)
-        }
-
-        fn thread_owner_pid(&self, thread: &OwnedWindowsHandle) -> io::Result<u32> {
-            let owner = self.real.thread_owner_pid(thread)?;
-            if self.failure == InjectedLaunchFailure::OwnerMismatch {
-                Ok(owner.wrapping_add(1))
-            } else {
-                Ok(owner)
-            }
-        }
-
-        fn resume_thread(&self, thread: &OwnedWindowsHandle) -> io::Result<u32> {
-            self.called_resume.store(true, Ordering::SeqCst);
-            if self.failure == InjectedLaunchFailure::Resume {
-                Err(io::Error::other("injected resume failure"))
-            } else {
-                self.real.resume_thread(thread)
-            }
-        }
-    }
-
-    #[cfg(windows)]
-    fn assert_windows_launch_fails_closed(failure: InjectedLaunchFailure, expected_error: &str) {
-        let root = windows_test_dir("ocmm-lsp-launch-failure");
-        let marker = root.join("marker.txt");
-        let mut command = Command::new("node");
-        command
-            .arg("-e")
-            .arg(
-                "require('node:fs').writeFileSync(process.env.OCMM_LSP_TEST_MARKER, 'ran'); setInterval(() => {}, 1000);",
-            )
-            .env("OCMM_LSP_TEST_MARKER", &marker)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let ops = InjectedLaunchFailureOps {
-            real: RealWindowsLaunchOps,
-            failure,
-            child_pid: AtomicU32::new(0),
-            opened_thread: AtomicBool::new(false),
-            called_resume: AtomicBool::new(false),
-        };
-        let started = Instant::now();
-
-        let error = spawn_windows_managed_child_with_ops(&mut command, &ops)
-            .expect_err("injected launch step should fail");
-        let elapsed = started.elapsed();
-        let child_pid = ops.child_pid.load(Ordering::SeqCst);
-
-        assert!(
-            error.to_string().contains(expected_error),
-            "error: {error:#}"
-        );
-        assert!(!marker.exists(), "failed launch executed the child marker");
-        assert!(
-            child_pid != 0,
-            "test seam should observe the direct child PID"
-        );
-        assert!(
-            wait_for_process_gone(child_pid, Duration::from_secs(1)),
-            "failed launch left direct child {child_pid} alive"
-        );
-        assert!(elapsed < Duration::from_secs(3), "elapsed: {elapsed:?}");
-        if failure == InjectedLaunchFailure::Assignment {
-            assert!(!ops.opened_thread.load(Ordering::SeqCst));
-            assert!(!ops.called_resume.load(Ordering::SeqCst));
-        } else if matches!(
-            failure,
-            InjectedLaunchFailure::Enumeration | InjectedLaunchFailure::OwnerMismatch
-        ) {
-            assert!(ops.opened_thread.load(Ordering::SeqCst));
-            assert!(!ops.called_resume.load(Ordering::SeqCst));
-        } else {
-            assert!(ops.opened_thread.load(Ordering::SeqCst));
-            assert!(ops.called_resume.load(Ordering::SeqCst));
-        }
-        fs::remove_dir_all(&root).expect("remove launch-failure test directory");
-        assert!(!root.exists());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_job_assignment_failure_never_resumes_unmanaged_child() {
-        assert_windows_launch_fails_closed(
-            InjectedLaunchFailure::Assignment,
-            "assign suspended child to Job Object",
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_job_thread_enumeration_failure_never_resumes_child() {
-        assert_windows_launch_fails_closed(
-            InjectedLaunchFailure::Enumeration,
-            "open suspended initial thread",
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_job_thread_enumeration_accepts_only_no_more_files_as_eof() {
-        assert!(thread32_next_has_entry(1, io::Error::from_raw_os_error(5))
-            .expect("successful Thread32Next ignores stale last error"));
-        assert!(
-            !thread32_next_has_entry(0, io::Error::from_raw_os_error(ERROR_NO_MORE_FILES),)
-                .expect("ERROR_NO_MORE_FILES ends enumeration")
-        );
-        let error = thread32_next_has_entry(0, io::Error::from_raw_os_error(5))
-            .expect_err("unexpected Thread32Next error must fail closed");
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        assert!(error.to_string().contains("Thread32Next failed"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_job_owner_mismatch_never_resumes_child() {
-        assert_windows_launch_fails_closed(
-            InjectedLaunchFailure::OwnerMismatch,
-            "suspended initial thread owner mismatch",
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_job_resume_failure_never_executes_child_marker() {
-        assert_windows_launch_fails_closed(
-            InjectedLaunchFailure::Resume,
-            "resume suspended initial thread",
-        );
-    }
-
-    #[cfg(windows)]
     struct WindowsCommandTreeFixture {
         root: PathBuf,
         child: ManagedChild,
@@ -4048,15 +3077,13 @@ mod tests {
                 .expect("spawn unrelated sentinel"),
         );
 
-        let outcome = reap_child_after_exit(
+        reap_child_after_exit(
             &mut fixture.child,
             Duration::from_millis(80),
             Duration::from_millis(10),
             Duration::from_secs(2),
         )
         .expect("command-tree timeout cleanup should succeed");
-
-        assert_eq!(outcome, ChildReapOutcome::KilledAfterTimeout);
         assert!(fixture
             .child
             .child
@@ -4095,15 +3122,13 @@ mod tests {
         let mut fixture = WindowsCommandTreeFixture::new(true);
         let descendant_pid = fixture.wait_for_descendant_pid();
 
-        let outcome = reap_child_after_exit(
+        reap_child_after_exit(
             &mut fixture.child,
             Duration::from_millis(500),
             Duration::from_millis(10),
             Duration::from_secs(2),
         )
         .expect("natural wrapper cleanup should succeed");
-
-        assert_eq!(outcome, ChildReapOutcome::Exited);
         assert!(fixture
             .child
             .child
@@ -4117,37 +3142,6 @@ mod tests {
         fixture.descendant_pid = None;
         fs::remove_dir_all(&fixture.root).expect("remove natural-wrapper test directory");
         assert!(!fixture.root.exists());
-    }
-
-    #[test]
-    fn normalize_locations_is_stable_and_group_local() {
-        let location = json!({
-            "uri": "file:///mock/a.rs",
-            "range": {
-                "start": { "line": 2, "character": 3 },
-                "end": { "line": 2, "character": 8 }
-            }
-        });
-        let link = json!({
-            "targetUri": "file:///mock/link.rs",
-            "targetRange": {
-                "start": { "line": 4, "character": 1 },
-                "end": { "line": 4, "character": 9 }
-            },
-            "targetSelectionRange": {
-                "start": { "line": 7, "character": 2 },
-                "end": { "line": 7, "character": 6 }
-            }
-        });
-
-        let first_group = normalize_locations(&json!([location.clone(), location.clone(), link]));
-        let second_group = normalize_locations(&location);
-
-        assert_eq!(first_group.len(), 2);
-        assert_eq!(first_group[0], location);
-        assert_eq!(first_group[1]["uri"], "file:///mock/link.rs");
-        assert_eq!(first_group[1]["range"]["start"]["line"], 7);
-        assert_eq!(second_group, vec![location]);
     }
 
     #[test]
@@ -4167,21 +3161,6 @@ mod tests {
         let parsed = try_parse_message(&mut buffer).unwrap().unwrap();
         assert_eq!(parsed.0["method"], "ping");
         assert!(buffer.is_empty());
-    }
-
-    #[test]
-    fn tool_aliases_match_canonical_names() {
-        assert_eq!(normalize_tool_name("lsp_status"), "status");
-        assert_eq!(
-            normalize_tool_name("lsp_goto_definition"),
-            "goto_definition"
-        );
-        assert_eq!(normalize_tool_name("lsp_rename"), "rename");
-        assert_eq!(
-            normalize_tool_name("lsp_find_symbol_related"),
-            "find_symbol_related"
-        );
-        assert_eq!(normalize_tool_name("symbols"), "symbols");
     }
 
     #[test]

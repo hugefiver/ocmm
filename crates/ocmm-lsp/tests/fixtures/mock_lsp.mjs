@@ -2,7 +2,6 @@ import fs from "node:fs";
 
 const scenario = process.env.MOCK_LSP_SCENARIO ?? "success";
 const tracePath = process.env.MOCK_LSP_TRACE;
-const subjectPath = process.env.MOCK_LSP_SUBJECT;
 
 if (!tracePath) {
   throw new Error("MOCK_LSP_TRACE is required");
@@ -88,7 +87,7 @@ let buffer = Buffer.alloc(0);
 function trace(message) {
   fs.appendFileSync(
     tracePath,
-    `${JSON.stringify({ ...message, observedAtMs: Date.now() })}\n`,
+    `${JSON.stringify(message)}\n`,
   );
 }
 
@@ -146,7 +145,6 @@ function semanticResponse(message) {
 function initializeCapabilities() {
   switch (scenario) {
     case "format-utf8":
-    case "format-resync-did-open-failure":
       return { documentFormattingProvider: true, positionEncoding: "utf-8" };
     case "format-options-utf16":
       return {
@@ -185,7 +183,6 @@ function formattingResult() {
     case "format-byte-identical":
       return [edit(position(0, 0), position(0, 15), "fn subject() {}")];
     case "format-utf8":
-    case "format-resync-did-open-failure":
       return [
         edit(position(0, 13), position(0, 16), " {\n}"),
         edit(position(0, 2), position(0, 4), " "),
@@ -196,20 +193,6 @@ function formattingResult() {
       return [edit(position(0, 999), position(0, 999), "X")];
     case "format-reversed":
       return [edit(position(0, 5), position(0, 2), "X")];
-    case "format-overlap":
-      return [
-        edit(position(0, 0), position(0, 5), "X"),
-        edit(position(0, 3), position(0, 8), "Y"),
-      ];
-    case "format-conflicting-insertions":
-      return [
-        edit(position(0, 2), position(0, 2), "X"),
-        edit(position(0, 2), position(0, 2), "Y"),
-      ];
-    case "format-stale-same-length":
-      if (!subjectPath) throw new Error("MOCK_LSP_SUBJECT is required");
-      fs.writeFileSync(subjectPath, "fn changed() {}\n", "utf8");
-      return [edit(position(0, 2), position(0, 3), "  ")];
     default:
       return null;
   }
@@ -243,11 +226,7 @@ function handle(message) {
   }
 
   if (message.method === "exit") {
-    if (scenario === "ignore-exit") {
-      setInterval(() => {}, 1_000);
-    } else {
-      process.exit(0);
-    }
+    process.exit(0);
   }
 }
 

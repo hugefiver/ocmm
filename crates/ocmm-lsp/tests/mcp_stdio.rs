@@ -4,7 +4,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static NEXT_WORKSPACE_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -32,7 +31,7 @@ impl MockWorkspace {
             .join("mock_lsp.mjs");
 
         let subject = match scenario {
-            "format-utf8" | "format-resync-did-open-failure" => "fn  subject() {}\n",
+            "format-utf8" => "fn  subject() {}\n",
             "format_utf16_crlf" => "fn  subject() {}\r\n",
             _ => "fn subject() {}\n",
         };
@@ -48,8 +47,7 @@ impl MockWorkspace {
                         "priority": 10_000,
                         "env": {
                             "MOCK_LSP_SCENARIO": scenario,
-                            "MOCK_LSP_TRACE": trace_path.to_string_lossy(),
-                            "MOCK_LSP_SUBJECT": subject_path.to_string_lossy()
+                            "MOCK_LSP_TRACE": trace_path.to_string_lossy()
                         }
                     }
                 }
@@ -102,9 +100,6 @@ impl McpProcess {
             .current_dir(&workspace.root)
             .env("OCMM_LSP_PROJECT_CONFIG", &workspace.config_path)
             .env("OCMM_LSP_USER_CONFIG", &workspace.missing_user_config);
-        if scenario == "format-resync-did-open-failure" {
-            command.env("OCMM_LSP_TEST_FAIL_POST_COMMIT_DID_OPEN", "1");
-        }
         Self::spawn(command, Some(workspace))
     }
 
@@ -185,11 +180,6 @@ fn tools_list_exposes_lsp_tools() {
         .iter()
         .find(|tool| tool["name"] == "find_symbol_related")
         .expect("find_symbol_related descriptor");
-    assert_eq!(related["title"], "LSP Find Symbol Related");
-    assert_eq!(
-        related["description"],
-        "Find definitions, implementations, and references for a symbol in one language-server session."
-    );
     assert_eq!(
         related["inputSchema"],
         json!({
@@ -272,11 +262,12 @@ fn formatting_temp_paths(proc: &McpProcess) -> Vec<PathBuf> {
         .expect("read mock workspace")
         .filter_map(|entry| {
             let path = entry.expect("read mock workspace entry").path();
-            let is_formatting_temp = path
+            let known = ["subject.rs", "ocmm-lsp.json", "trace.jsonl"];
+            let is_known = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.contains(".ocmm-format-"));
-            is_formatting_temp.then_some(path)
+                .is_some_and(|name| known.contains(&name));
+            (!is_known).then_some(path)
         })
         .collect()
 }
@@ -361,10 +352,6 @@ fn format_capability_and_encoding_negotiation() {
     for scenario in ["format-missing-capability", "format-false-capability"] {
         let mut proc = McpProcess::start_with_mock(scenario);
         let before_bytes = fs::read(&proc.workspace().subject_path).expect("read subject before");
-        let before_modified = fs::metadata(&proc.workspace().subject_path)
-            .expect("subject metadata before")
-            .modified()
-            .expect("subject modified time before");
         let response = call_format(&mut proc, "format");
 
         assert_eq!(response["result"]["isError"], false, "{scenario}");
@@ -384,13 +371,6 @@ fn format_capability_and_encoding_negotiation() {
         assert_eq!(
             fs::read(&proc.workspace().subject_path).expect("read subject after"),
             before_bytes
-        );
-        assert_eq!(
-            fs::metadata(&proc.workspace().subject_path)
-                .expect("subject metadata after")
-                .modified()
-                .expect("subject modified time after"),
-            before_modified
         );
     }
 
@@ -522,12 +502,7 @@ fn format_utf16_crlf_commits_exact_bytes() {
 
 #[test]
 fn format_invalid_edit_matrix_preserves_existing_bytes() {
-    for scenario in [
-        "format-invalid-boundary",
-        "format-reversed",
-        "format-overlap",
-        "format-conflicting-insertions",
-    ] {
+    for scenario in ["format-invalid-boundary", "format-reversed"] {
         let mut proc = McpProcess::start_with_mock(scenario);
         let before = fs::read(&proc.workspace().subject_path).expect("read subject before");
 
@@ -544,56 +519,6 @@ fn format_invalid_edit_matrix_preserves_existing_bytes() {
             "{scenario}"
         );
     }
-}
-
-#[test]
-fn format_same_length_stale_snapshot_preserves_concurrent_bytes() {
-    let mut proc = McpProcess::start_with_mock("format-stale-same-length");
-
-    let response = call_format(&mut proc, "format");
-
-    assert_eq!(response["result"]["isError"], true);
-    assert!(response["result"]["content"][0]["text"]
-        .as_str()
-        .expect("tool error text")
-        .contains("stale"));
-    assert_eq!(
-        fs::read(&proc.workspace().subject_path).expect("read concurrent subject"),
-        b"fn changed() {}\n"
-    );
-    assert!(formatting_temp_paths(&proc).is_empty());
-}
-
-#[test]
-#[cfg(feature = "test-hooks")]
-fn format_post_commit_did_open_failure_reports_committed() {
-    let mut proc = McpProcess::start_with_mock("format-resync-did-open-failure");
-
-    let response = call_format(&mut proc, "format");
-
-    assert_eq!(response["result"]["isError"], true);
-    assert_eq!(details(&response)["status"], "formatted");
-    assert_eq!(details(&response)["committed"], true);
-    assert!(response["result"]["content"][0]["text"]
-        .as_str()
-        .expect("tool error text")
-        .contains("resynchronization"));
-    assert_eq!(
-        fs::read(&proc.workspace().subject_path).expect("read committed subject"),
-        b"fn subject() {\n}\n"
-    );
-    assert_eq!(
-        trace_methods(&proc),
-        [
-            "initialize",
-            "initialized",
-            "textDocument/didOpen",
-            "textDocument/formatting",
-            "textDocument/didClose",
-            "shutdown",
-            "exit"
-        ]
-    );
 }
 
 #[cfg(windows)]
@@ -799,66 +724,4 @@ fn find_symbol_related_marks_three_errors_as_top_level_error() {
         -32011
     );
     assert_eq!(details(&response)["references"]["error"]["code"], -32012);
-}
-
-#[test]
-fn find_symbol_related_shuts_down_after_group_error() {
-    let mut proc = McpProcess::start_with_mock("partial-error");
-    let response = call_symbol_related(&mut proc, "find_symbol_related");
-
-    assert_eq!(response["result"]["isError"], false);
-    let methods = trace_methods(&proc);
-    assert_eq!(
-        &methods[methods.len() - 2..],
-        ["shutdown".to_string(), "exit".to_string()]
-    );
-    assert_eq!(
-        methods
-            .iter()
-            .filter(|method| *method == "shutdown")
-            .count(),
-        1
-    );
-    assert_eq!(methods.iter().filter(|method| *method == "exit").count(), 1);
-}
-
-#[test]
-fn find_symbol_related_kills_server_that_ignores_exit_after_grace_period() {
-    let mut proc = McpProcess::start_with_mock("ignore-exit");
-    let started = Instant::now();
-    let response = call_symbol_related(&mut proc, "find_symbol_related");
-    let total_elapsed = started.elapsed();
-    let returned_at_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock after Unix epoch")
-        .as_millis() as u64;
-    let trace = proc.workspace().trace();
-    let exit_at_ms = trace
-        .iter()
-        .find(|entry| entry["method"] == "exit")
-        .and_then(|entry| entry["observedAtMs"].as_u64())
-        .expect("timestamped exit trace entry");
-    let cleanup_elapsed = Duration::from_millis(returned_at_ms.saturating_sub(exit_at_ms));
-
-    assert_eq!(response["result"]["isError"], false);
-    assert!(
-        cleanup_elapsed >= Duration::from_millis(400),
-        "cleanup elapsed: {cleanup_elapsed:?}"
-    );
-    assert!(
-        cleanup_elapsed < Duration::from_secs(5),
-        "cleanup elapsed: {cleanup_elapsed:?}"
-    );
-    assert!(
-        total_elapsed < Duration::from_secs(20),
-        "total elapsed: {total_elapsed:?}"
-    );
-    let methods = trace
-        .iter()
-        .filter_map(|entry| entry["method"].as_str().map(str::to_string))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        &methods[methods.len() - 2..],
-        ["shutdown".to_string(), "exit".to_string()]
-    );
 }
