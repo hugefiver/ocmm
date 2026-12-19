@@ -25,7 +25,7 @@ export async function handleIdleContinuation(deps: IdleContinuationDeps, session
   if (!lease) return
 
   try {
-    const data = idleState.sessionData.get(sessionID)
+    const data = idleState.records.get(sessionID)?.data
     // ESC abort - never continue
     if (data?.aborted) return
     // Explicit non-retryable request errors are terminal for idle continuation.

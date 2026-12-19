@@ -31,7 +31,6 @@ import {
 import {
   applyRequirementDefaults,
   chainHeadIdentity,
-  createRuntimeFallbackDispatchReservations,
   createRuntimeFallbackRetryStatusTracker,
   createRuntimeFallbackSessionLifecycle,
   isExplicitRuntimeFallbackAbort,
@@ -72,8 +71,7 @@ export type RuntimeFallbackRuntime = {
   afterTask: (input: unknown, output: unknown) => Promise<void>
 }
 
-export const SUPPRESSION_TOMBSTONE_GRACE_MS = 5 * 60_000
-export const MAX_SUPPRESSION_TOMBSTONES = 256
+const SUPPRESSION_TOMBSTONE_GRACE_MS = 5 * 60_000
 
 function hasExplicitNonRetryableFalse(error: unknown): boolean {
   if (!isRecord(error)) return false
@@ -100,18 +98,17 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
   // gates the existing 429/generic fallback/lifecycle/idle behavior.
   const interruptionRecoveryEnabled = (): boolean =>
     !deps.getConfig().disabledHooks.includes("subagent-interruption-recovery")
-  const lifecycle = createRuntimeFallbackSessionLifecycle(deps.client)
-  const reservations = createRuntimeFallbackDispatchReservations()
+  const lifecycle = createRuntimeFallbackSessionLifecycle()
+  const pendingTargets = new Map<string, { snapshotId: number; targetModel: string }>()
+  const client = deps.client
   const retryStatuses = createRuntimeFallbackRetryStatusTracker()
   const retryStatusScopes = new Map<string, {
     generation: number
     routeSnapshotId: number
-    confirmedTarget?: string
   }>()
   const clearRetryStatusState = (sessionID: string): void => {
     retryStatuses.clear(sessionID)
     retryStatusScopes.delete(sessionID)
-    reservations.clear(sessionID)
   }
   // Lifecycle-scoped suppression tombstone: an explicit abort or session.deleted
   // for a child blocks late retryable session.error events for the bounded grace
@@ -123,28 +120,18 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
   // matches the existing idempotent duplicate-create semantics, where a new
   // session.created for an already-active session is a replay, not a restart.
   const suppressedSessions = new Map<string, number>()
-  const pruneSuppressedSessions = (): void => {
-    const now = clock()
-    for (const [sessionID, suppressedAt] of suppressedSessions) {
-      if (now - suppressedAt >= SUPPRESSION_TOMBSTONE_GRACE_MS) suppressedSessions.delete(sessionID)
-    }
-    if (suppressedSessions.size <= MAX_SUPPRESSION_TOMBSTONES) return
-    const oldest = [...suppressedSessions.entries()]
-      .sort(([, left], [, right]) => left - right)
-      .slice(0, suppressedSessions.size - MAX_SUPPRESSION_TOMBSTONES)
-    for (const [sessionID] of oldest) suppressedSessions.delete(sessionID)
-  }
   const suppressSession = (sessionID: string): void => {
-    pruneSuppressedSessions()
     suppressedSessions.set(sessionID, clock())
-    pruneSuppressedSessions()
   }
   const clearSuppression = (sessionID: string): void => {
-    pruneSuppressedSessions()
     suppressedSessions.delete(sessionID)
   }
   const isSuppressed = (sessionID: string): boolean => {
-    pruneSuppressedSessions()
+    const timestamp = suppressedSessions.get(sessionID)
+    if (timestamp !== undefined && clock() - timestamp >= SUPPRESSION_TOMBSTONE_GRACE_MS) {
+      suppressedSessions.delete(sessionID)
+      return false
+    }
     return suppressedSessions.has(sessionID)
   }
   const controller = createSubagent429Controller({
@@ -153,20 +140,15 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
     isCurrentSnapshot: routeRegistry.isCurrentSnapshot,
     ...(deps.random === undefined ? {} : { random: deps.random }),
     logger: log,
-    ...(deps.client === undefined
+    ...(client === undefined
       ? {}
         : {
           dispatchRetry: async ({ sessionID, snapshotId, agent, target, reason }) => {
             if (!routeRegistry.isCurrentSnapshot(snapshotId)) return false
             const generation = lifecycle.currentGeneration(sessionID)
-            await lifecycle.waitForStaleDispatches(sessionID, generation)
-            if (!lifecycle.isCurrent(sessionID, generation) || !routeRegistry.isCurrentSnapshot(snapshotId)) return false
-            const outcome = await lifecycle.trackDispatch(sessionID, generation, dispatchFallbackRetry({
-              client: lifecycle.guardedClient(
-                sessionID,
-                generation,
-                () => routeRegistry.isCurrentSnapshot(snapshotId),
-              ),
+              if (!lifecycle.isCurrent(sessionID, generation) || !routeRegistry.isCurrentSnapshot(snapshotId)) return false
+              const outcome = await lifecycle.trackDispatch(sessionID, generation, dispatchFallbackRetry({
+              client,
               sessionID,
               ...(deps.directory === undefined ? {} : { directory: deps.directory }),
               ...(agent === undefined ? {} : { agent }),
@@ -181,11 +163,11 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
 
   const genericFallbackCtx = {
     lifecycle,
-    reservations,
     isCurrentSnapshot: routeRegistry.isCurrentSnapshot,
     ...(deps.client === undefined ? {} : { client: deps.client }),
     ...(deps.directory === undefined ? {} : { directory: deps.directory }),
     clock,
+    pendingTargets,
   }
 
   const event = async (raw: unknown): Promise<void> => {
@@ -205,13 +187,6 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
       )) {
         clearRetryStatusState(sessionID)
       }
-      const reservation = reservations.get(sessionID)
-      if (reservation && (
-        reservation.routeSnapshotId !== routeSnapshot.snapshotId
-        || !lifecycle.isCurrent(sessionID, reservation.generation)
-      )) {
-        reservations.clear(sessionID, reservation)
-      }
     }
 
     if (eventType === "session.created") {
@@ -230,7 +205,7 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
           // branch and preserves the tombstone, matching the idempotent
           // duplicate-create semantics.
           clearSuppression(childSessionID)
-          reservations.clear(childSessionID)
+          pendingTargets.delete(childSessionID)
           lifecycle.beginSession(childSessionID)
           sessionStates.delete(childSessionID)
           controller.onSessionCreated(
@@ -254,7 +229,7 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
         if (deps.idleState) beginIdleSession(deps.idleState, sessionID)
         if (!lifecycle.hasSession(sessionID)) {
           clearSuppression(sessionID)
-          reservations.clear(sessionID)
+          pendingTargets.delete(sessionID)
           lifecycle.beginSession(sessionID)
           sessionStates.delete(sessionID)
           controller.onSessionCreated(
@@ -319,7 +294,6 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
             ...(evidence.callID === undefined ? {} : { callID: evidence.callID }),
             ...(canonicalAgent === undefined ? {} : { agent: canonicalAgent }),
             ...(evidence.taskID === undefined ? {} : { taskID: evidence.taskID }),
-            terminalTaskErrorObserved: true,
           })
         }
       }
@@ -350,20 +324,10 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
       const statusModel = retryStatus.providerID === "unknown" || retryStatus.modelID === "unknown"
         ? null
         : { providerID: retryStatus.providerID, modelID: retryStatus.modelID }
-      const pending = reservations.get(sessionID)
-      if (pending) {
-        if (pending.state === "reserved") return
-        if (!statusModel || pending.targetModel !== modelKey(statusModel.providerID, statusModel.modelID)) return
-        reservations.clear(sessionID, pending)
-      }
-
-      if (statusModel) {
-        const confirmedTarget = `${modelKey(statusModel.providerID, statusModel.modelID)}|${retryStatus.variant}`
-        if (retryScope.confirmedTarget !== undefined && retryScope.confirmedTarget !== confirmedTarget) {
-          retryStatuses.clear(sessionID)
-          reservations.clear(sessionID)
-        }
-        retryScope.confirmedTarget = confirmedTarget
+      const pendingTarget = pendingTargets.get(sessionID)
+      if (pendingTarget !== undefined && pendingTarget.snapshotId === routeSnapshot.snapshotId) {
+        if (!statusModel || pendingTarget.targetModel !== modelKey(statusModel.providerID, statusModel.modelID)) return
+        pendingTargets.delete(sessionID)
       }
       if (!retryStatuses.accept(sessionID, retryStatusKey(retryStatus), clock())) return
 
@@ -389,7 +353,6 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
       const requirement = routeSnapshot.published
         ? publishedRoute?.requirement ?? null
         : effective?.requirement ?? null
-      if (interruptionRecoveryEnabled() && requirement) controller.markRetryableChildError(sessionID)
 
       let state = sessionStates.get(sessionID)
       if (requirement && requirement.fallbackChain.length > 0 && statusModel) {
@@ -424,7 +387,6 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
       })
       if (decision.handled) return
       if (inFlight) {
-        await lifecycle.waitForStaleDispatches(sessionID, generation)
         if (!lifecycle.isCurrent(sessionID, generation) || isDispatchInFlight(sessionID)) return
       }
       await runGenericFallback(genericFallbackCtx, genericInput())
@@ -444,6 +406,11 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
       && !explicitAbort
       && earlyShape.statusCodes.includes(402)
     const eventModel = resolveEventModelIdentity(props)
+    const pendingTarget = sessionID ? pendingTargets.get(sessionID) : undefined
+    if (pendingTarget !== undefined && pendingTarget.snapshotId === routeSnapshot.snapshotId && eventModel
+      && pendingTarget.targetModel === modelKey(eventModel.providerID, eventModel.modelID)) {
+      pendingTargets.delete(sessionID)
+    }
     const handleAbort = (): void => {
       // Evaluate explicit abort BEFORE every runtime-fallback eligibility gate.
       // Even when fallback is disabled or provider quota metadata is present,
@@ -465,17 +432,6 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
     if (abortShaped && !quotaAbortCandidate) {
       handleAbort()
       return
-    }
-    const reservation = sessionID ? reservations.get(sessionID) : undefined
-    if (
-      reservation
-      && reservation.state !== "reserved"
-      && eventModel
-      && reservation.routeSnapshotId === routeSnapshot.snapshotId
-      && lifecycle.isCurrent(sessionID, reservation.generation)
-      && reservation.targetModel === modelKey(eventModel.providerID, eventModel.modelID)
-    ) {
-      reservations.clear(sessionID, reservation)
     }
     if (!cfg.runtimeFallback.enabled) {
       if (abortShaped) {
@@ -553,7 +509,6 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
     // boolean on the durable correlation so a parent-side task evidence
     // already recorded (or arriving later) can be correlated.
     if (interruptionRecoveryEnabled() && classification.retryable && requirement) {
-      controller.markRetryableChildError(sessionID)
     }
     const inFlight = isDispatchInFlight(sessionID)
     const activeDispatchTarget = !eventModel && inFlight
@@ -605,7 +560,6 @@ export function createRuntimeFallbackRuntime(deps: RuntimeFallbackDeps): Runtime
     const skipBecauseInFlight = async (): Promise<boolean> => {
       if (!inFlight) return false
       const generation = lifecycle.currentGeneration(sessionID)
-      await lifecycle.waitForStaleDispatches(sessionID, generation)
       if (!lifecycle.isCurrent(sessionID, generation)) return true
       return isDispatchInFlight(sessionID)
     }

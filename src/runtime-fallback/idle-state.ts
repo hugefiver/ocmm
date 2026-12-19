@@ -4,14 +4,18 @@ export type IdleSessionData = {
   idleStoppedByNonRetryableRequest?: boolean
 }
 
+type IdleSessionRecord = {
+  generation: number
+  lifecycle: "lazy" | "observed" | "deleted"
+  data?: IdleSessionData
+  leased: boolean
+}
+
 export type IdleContinuationState = {
   globalEnabled: boolean
   sessionOverrides: Map<string, boolean>
-  sessionData: Map<string, IdleSessionData>
+  records: Map<string, IdleSessionRecord>
   nextGeneration: number
-  sessionGenerations: Map<string, number>
-  activeLeases: Map<string, { generation: number; token: symbol }>
-  sessionLifecycleKinds: Map<string, "lazy" | "observed" | "deleted">
 }
 
 export type IdleContinuationLease = {
@@ -20,110 +24,86 @@ export type IdleContinuationLease = {
 }
 
 export function createIdleContinuationState(): IdleContinuationState {
-  return {
-    globalEnabled: false,
-    sessionOverrides: new Map(),
-    sessionData: new Map(),
-    nextGeneration: 0,
-    sessionGenerations: new Map(),
-    activeLeases: new Map(),
-    sessionLifecycleKinds: new Map(),
-  }
+  return { globalEnabled: false, sessionOverrides: new Map(), records: new Map(), nextGeneration: 0 }
 }
 
 export function isIdleContinuationEnabled(state: IdleContinuationState, sessionID: string): boolean {
-  const override = state.sessionOverrides.get(sessionID)
-  if (override !== undefined) return override
-  return state.globalEnabled
+  return state.sessionOverrides.get(sessionID) ?? state.globalEnabled
+}
+
+function recordFor(state: IdleContinuationState, sessionID: string): IdleSessionRecord {
+  let record = state.records.get(sessionID)
+  if (!record) {
+    record = { generation: ++state.nextGeneration, lifecycle: "lazy", leased: false }
+    state.records.set(sessionID, record)
+  }
+  return record
 }
 
 export function getSessionData(state: IdleContinuationState, sessionID: string): IdleSessionData {
-  let data = state.sessionData.get(sessionID)
-  if (!data) {
-    data = { aborted: false, continuationCount: 0 }
-    state.sessionData.set(sessionID, data)
-  }
-  return data
-}
-
-function allocateGeneration(state: IdleContinuationState, sessionID: string): number {
-  const generation = state.nextGeneration + 1
-  state.nextGeneration = generation
-  state.sessionGenerations.set(sessionID, generation)
-  state.activeLeases.delete(sessionID)
-  return generation
+  const record = recordFor(state, sessionID)
+  return (record.data ??= { aborted: false, continuationCount: 0 })
 }
 
 export function beginIdleSession(state: IdleContinuationState, sessionID: string): void {
-  if (state.sessionLifecycleKinds.get(sessionID) === "observed") return
-  allocateGeneration(state, sessionID)
-  state.sessionData.delete(sessionID)
-  state.sessionLifecycleKinds.set(sessionID, "observed")
+  const record = recordFor(state, sessionID)
+  if (record.lifecycle === "observed") return
+  record.generation = ++state.nextGeneration
+  record.data = undefined
+  record.leased = false
+  record.lifecycle = "observed"
 }
 
 export function invalidateIdleSession(state: IdleContinuationState, sessionID: string): void {
-  state.sessionGenerations.delete(sessionID)
-  state.activeLeases.delete(sessionID)
-  state.sessionData.delete(sessionID)
+  const record = recordFor(state, sessionID)
+  record.generation = ++state.nextGeneration
+  record.data = undefined
+  record.leased = false
+  record.lifecycle = "deleted"
   state.sessionOverrides.delete(sessionID)
-  state.sessionLifecycleKinds.set(sessionID, "deleted")
 }
 
 export function acquireIdleContinuationLease(
   state: IdleContinuationState,
   sessionID: string,
 ): IdleContinuationLease | undefined {
-  const kind = state.sessionLifecycleKinds.get(sessionID)
-  if (kind === "deleted") return undefined
-
-  let generation = state.sessionGenerations.get(sessionID)
-  if (generation === undefined || kind === undefined) {
-    generation = allocateGeneration(state, sessionID)
-    state.sessionLifecycleKinds.set(sessionID, "lazy")
+  const record = recordFor(state, sessionID)
+  if (record.lifecycle === "deleted" || record.leased) return undefined
+  const generation = record.generation
+  record.leased = true
+  const isCurrent = (): boolean => {
+    const current = state.records.get(sessionID)
+    return current === record && current.generation === generation && current.leased
   }
-  if (state.activeLeases.has(sessionID)) return undefined
-
-  const token = Symbol(sessionID)
-  state.activeLeases.set(sessionID, { generation, token })
-  const ownsActiveLease = (): boolean => {
-    const active = state.activeLeases.get(sessionID)
-    return state.sessionGenerations.get(sessionID) === generation
-      && active !== undefined
-      && active.generation === generation
-      && active.token === token
-  }
-
   return {
-    isCurrent: ownsActiveLease,
+    isCurrent,
     release() {
-      if (ownsActiveLease()) state.activeLeases.delete(sessionID)
+      if (isCurrent()) record.leased = false
     },
   }
 }
 
 export function markSessionAborted(state: IdleContinuationState, sessionID: string): void {
-  const kind = state.sessionLifecycleKinds.get(sessionID)
-  if (kind === "deleted") return
-  allocateGeneration(state, sessionID)
-  if (kind === undefined) state.sessionLifecycleKinds.set(sessionID, "lazy")
-  const data = getSessionData(state, sessionID)
-  data.aborted = true
+  const record = recordFor(state, sessionID)
+  if (record.lifecycle === "deleted") return
+  record.generation = ++state.nextGeneration
+  record.leased = false
+  getSessionData(state, sessionID).aborted = true
 }
 
 export function markSessionIdleStoppedByNonRetryableRequest(
   state: IdleContinuationState,
   sessionID: string,
 ): void {
-  const kind = state.sessionLifecycleKinds.get(sessionID)
-  if (kind === "deleted") return
-  allocateGeneration(state, sessionID)
-  if (kind === undefined) state.sessionLifecycleKinds.set(sessionID, "lazy")
-  const data = getSessionData(state, sessionID)
-  data.idleStoppedByNonRetryableRequest = true
+  const record = recordFor(state, sessionID)
+  if (record.lifecycle === "deleted") return
+  record.generation = ++state.nextGeneration
+  record.leased = false
+  getSessionData(state, sessionID).idleStoppedByNonRetryableRequest = true
 }
 
 export function clearSession(state: IdleContinuationState, sessionID: string): void {
-  state.sessionData.delete(sessionID)
+  state.records.delete(sessionID)
   state.sessionOverrides.delete(sessionID)
 }
 

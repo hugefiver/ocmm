@@ -5,7 +5,6 @@ import type { Subagent429Target } from "./subagent-429-controller.ts"
 import { isRecord } from "../shared/logger.ts"
 import { resolveSessionLineageProperties } from "../shared/opencode-events.ts"
 import { createFallbackState, modelKey, type FallbackState } from "./fallback-state.ts"
-import type { OcmmClient } from "./dispatcher.ts"
 
 export type ModelIdentity = { providerID: string; modelID: string }
 
@@ -27,12 +26,6 @@ const UNKNOWN_RETRY_STATUS_SEGMENT = "unknown"
 function normalizeRetryStatusIdentifier(value: unknown): string {
   if (typeof value !== "string") return UNKNOWN_RETRY_STATUS_SEGMENT
   const normalized = value.trim().toLowerCase()
-  return normalized || UNKNOWN_RETRY_STATUS_SEGMENT
-}
-
-function normalizeRetryStatusMessage(value: unknown): string {
-  if (typeof value !== "string") return UNKNOWN_RETRY_STATUS_SEGMENT
-  const normalized = value.trim().toLowerCase().replace(/\s+/g, " ")
   return normalized || UNKNOWN_RETRY_STATUS_SEGMENT
 }
 
@@ -61,7 +54,7 @@ export function parseRetryStatusEvent(props: unknown): RetryStatusEvent | null {
     modelID: normalizeRetryStatusIdentifier(modelID),
     variant: normalizeRetryStatusIdentifier(variant),
     attempt: retryStatusAttempt(status.attempt),
-    message: normalizeRetryStatusMessage(status.message),
+    message: typeof status.message === "string" ? status.message : UNKNOWN_RETRY_STATUS_SEGMENT,
   }
 }
 
@@ -69,35 +62,20 @@ export function retryStatusKey(status: RetryStatusEvent): string {
   return `${normalizeRetryStatusIdentifier(status.providerID)}/${normalizeRetryStatusIdentifier(status.modelID)}`
     + `|${normalizeRetryStatusIdentifier(status.variant)}`
     + `|${retryStatusAttempt(status.attempt)}`
-    + `|${normalizeRetryStatusMessage(status.message)}`
 }
 
-export function createRuntimeFallbackRetryStatusTracker(
-  maxKeysPerSession = 256,
-  maxAgeMs = 30 * 60_000,
-): RuntimeFallbackRetryStatusTracker {
-  const sessions = new Map<string, Map<string, number>>()
+export function createRuntimeFallbackRetryStatusTracker(): RuntimeFallbackRetryStatusTracker {
+  const sessions = new Map<string, Set<string>>()
 
   return {
     accept(sessionID, key, now) {
       let keys = sessions.get(sessionID)
       if (!keys) {
-        keys = new Map()
+        keys = new Set()
         sessions.set(sessionID, keys)
       }
-
-      for (const [candidate, insertedAt] of keys) {
-        if (now - insertedAt >= maxAgeMs) keys.delete(candidate)
-      }
       if (keys.has(key)) return false
-
-      keys.set(key, now)
-      while (keys.size > maxKeysPerSession) {
-        const oldest = keys.keys().next().value
-        if (oldest === undefined) break
-        keys.delete(oldest)
-      }
-      if (keys.size === 0) sessions.delete(sessionID)
+      keys.add(key)
       return true
     },
     clear(sessionID) {
@@ -219,68 +197,6 @@ export function getOrCreateFallbackState(
   return state
 }
 
-export type DispatchReservationOwner = {
-  generation: number
-  routeSnapshotId: number
-  targetModel: string
-}
-
-export type DispatchReservationRecord = DispatchReservationOwner & {
-  state: "reserved" | "accepted" | "possibly-accepted"
-}
-
-export type RuntimeFallbackDispatchReservations = {
-  acquire(sessionID: string, owner: DispatchReservationOwner): boolean
-  settle(
-    sessionID: string,
-    owner: DispatchReservationOwner,
-    state: "accepted" | "possibly-accepted",
-  ): boolean
-  get(sessionID: string): DispatchReservationRecord | undefined
-  clear(sessionID: string, owner?: DispatchReservationOwner): boolean
-}
-
-function sameDispatchReservationOwner(
-  record: DispatchReservationRecord,
-  owner: DispatchReservationOwner,
-): boolean {
-  return record.generation === owner.generation
-    && record.routeSnapshotId === owner.routeSnapshotId
-    && record.targetModel === owner.targetModel
-}
-
-export function createRuntimeFallbackDispatchReservations(): RuntimeFallbackDispatchReservations {
-  const records = new Map<string, DispatchReservationRecord>()
-
-  return {
-    acquire(sessionID, owner) {
-      if (records.has(sessionID)) return false
-      records.set(sessionID, { ...owner, state: "reserved" })
-      return true
-    },
-    settle(sessionID, owner, state) {
-      const record = records.get(sessionID)
-      if (!record || !sameDispatchReservationOwner(record, owner)) return false
-      records.set(sessionID, { ...owner, state })
-      return true
-    },
-    get(sessionID) {
-      const record = records.get(sessionID)
-      return record === undefined ? undefined : { ...record }
-    },
-    clear(sessionID, owner) {
-      const record = records.get(sessionID)
-      if (!record || (owner !== undefined && !sameDispatchReservationOwner(record, owner))) return false
-      return records.delete(sessionID)
-    },
-  }
-}
-
-/**
- * Coordinates event lifecycles with dispatcher I/O. Invalidating a session
- * unblocks stale abort/messages/prompt calls and lets a replacement lifecycle
- * wait for that stale dispatcher ownership to leave its session-ID lock.
- */
 export type RuntimeFallbackSessionLifecycle = {
   beginSession: (sessionID: string) => number
   hasSession: (sessionID: string) => boolean
@@ -288,39 +204,18 @@ export type RuntimeFallbackSessionLifecycle = {
   currentGeneration: (sessionID: string) => number
   isCurrent: (sessionID: string, generation: number) => boolean
   trackDispatch: <T>(sessionID: string, generation: number, promise: Promise<T>) => Promise<T>
-  waitForStaleDispatches: (sessionID: string, generation: number) => Promise<void>
-  guardedClient: (sessionID: string, generation: number, isOperationCurrent?: () => boolean) => OcmmClient
 }
 
-export function createRuntimeFallbackSessionLifecycle(client: OcmmClient | undefined): RuntimeFallbackSessionLifecycle {
+export function createRuntimeFallbackSessionLifecycle(): RuntimeFallbackSessionLifecycle {
   const sessionGenerations = new Map<string, number>()
-  const cancellationSignals = new Map<number, { promise: Promise<void>; cancel: () => void }>()
-  const activeDispatches = new Map<string, Map<number, Set<Promise<unknown>>>>()
   let nextGeneration = 0
-
-  const createCancellationSignal = () => {
-    let cancel!: () => void
-    const promise = new Promise<void>((resolve) => { cancel = resolve })
-    return { promise, cancel }
-  }
   const beginSession = (sessionID: string): number => {
-    const previous = sessionGenerations.get(sessionID)
-    if (previous !== undefined) {
-      cancellationSignals.get(previous)?.cancel()
-      cancellationSignals.delete(previous)
-    }
     const generation = ++nextGeneration
     sessionGenerations.set(sessionID, generation)
-    cancellationSignals.set(generation, createCancellationSignal())
     return generation
   }
   const hasSession = (sessionID: string): boolean => sessionGenerations.has(sessionID)
   const invalidateSession = (sessionID: string): void => {
-    const generation = sessionGenerations.get(sessionID)
-    if (generation !== undefined) {
-      cancellationSignals.get(generation)?.cancel()
-      cancellationSignals.delete(generation)
-    }
     nextGeneration++
     sessionGenerations.delete(sessionID)
   }
@@ -328,66 +223,7 @@ export function createRuntimeFallbackSessionLifecycle(client: OcmmClient | undef
     sessionGenerations.get(sessionID) ?? beginSession(sessionID)
   const isCurrent = (sessionID: string, generation: number): boolean =>
     sessionGenerations.get(sessionID) === generation
-  const trackDispatch = <T>(sessionID: string, generation: number, promise: Promise<T>): Promise<T> => {
-    let byGeneration = activeDispatches.get(sessionID)
-    if (!byGeneration) {
-      byGeneration = new Map()
-      activeDispatches.set(sessionID, byGeneration)
-    }
-    let dispatches = byGeneration.get(generation)
-    if (!dispatches) {
-      dispatches = new Set()
-      byGeneration.set(generation, dispatches)
-    }
-    const tracked = promise as Promise<unknown>
-    dispatches.add(tracked)
-    const remove = () => {
-      dispatches.delete(tracked)
-      if (dispatches.size === 0) byGeneration.delete(generation)
-      if (byGeneration.size === 0) activeDispatches.delete(sessionID)
-    }
-    void tracked.then(remove, remove)
-    return promise
-  }
-  const waitForStaleDispatches = async (sessionID: string, generation: number): Promise<void> => {
-    const byGeneration = activeDispatches.get(sessionID)
-    if (!byGeneration) return
-    const stale = [...byGeneration.entries()]
-      .filter(([otherGeneration]) => otherGeneration !== generation)
-      .flatMap(([, dispatches]) => [...dispatches])
-    if (stale.length > 0) await Promise.allSettled(stale)
-  }
-  const guardedClient = (
-    sessionID: string,
-    generation: number,
-    isOperationCurrent: (() => boolean) | undefined = undefined,
-  ): OcmmClient => {
-    const operationIsCurrent = (): boolean =>
-      isCurrent(sessionID, generation) && (isOperationCurrent?.() ?? true)
-    return {
-      session: {
-        async abort(args) {
-          if (!operationIsCurrent() || !client) return undefined
-          const cancelled = cancellationSignals.get(generation)?.promise ?? Promise.resolve()
-          const response = await Promise.race([client.session.abort(args), cancelled])
-          return operationIsCurrent() ? response : undefined
-        },
-        async messages(args) {
-          if (!operationIsCurrent() || !client) return { messages: [] }
-          const cancelled = cancellationSignals.get(generation)?.promise ?? Promise.resolve()
-          const response = await Promise.race([client.session.messages(args), cancelled])
-          return operationIsCurrent() ? response : { messages: [] }
-        },
-        async prompt(args) {
-          if (!operationIsCurrent() || !client) throw new Error("runtime fallback session is stale")
-          const cancelled = cancellationSignals.get(generation)?.promise ?? Promise.resolve()
-          const response = await Promise.race([client.session.prompt(args), cancelled])
-          if (!operationIsCurrent()) throw new Error("runtime fallback session became stale")
-          return response
-        },
-      },
-    }
-  }
+  const trackDispatch = <T>(_sessionID: string, _generation: number, promise: Promise<T>): Promise<T> => promise
 
   return {
     beginSession,
@@ -396,7 +232,5 @@ export function createRuntimeFallbackSessionLifecycle(client: OcmmClient | undef
     currentGeneration,
     isCurrent,
     trackDispatch,
-    waitForStaleDispatches,
-    guardedClient,
   }
 }

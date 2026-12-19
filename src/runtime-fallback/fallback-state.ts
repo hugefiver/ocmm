@@ -142,38 +142,3 @@ export function commitFallback(
   state.attempts += 1
   state.activeModel = modelKey(entry.providers[0] ?? "", entry.model)
 }
-
-/** @deprecated Use {@link peekNextFallback} + {@link commitFallback} instead. */
-export function prepareFallback(
-  state: FallbackState,
-  requirement: ModelRequirement | null,
-  justFailedModelKey: string,
-  maxAttempts: number,
-  cooldownSeconds: number,
-  now: number = Date.now(),
-  isCandidateBlocked: FallbackCandidateBlocker = () => false,
-): { ok: true; entry: FallbackEntry; index: number; attempts: number } | { ok: false; reason: string } {
-  if (state.attempts >= maxAttempts) {
-    return { ok: false, reason: "max-attempts" }
-  }
-  if (!requirement || requirement.fallbackChain.length === 0) {
-    return { ok: false, reason: "no-fallback-chain" }
-  }
-
-  const next = findNextAvailableFallback(
-    state,
-    requirement.fallbackChain,
-    cooldownSeconds,
-    justFailedModelKey,
-    now,
-    isCandidateBlocked,
-  )
-  if (!next) {
-    return { ok: false, reason: "no-next-model" }
-  }
-
-  state.fallbackIndex = next.index
-  state.attempts += 1
-  state.activeModel = modelKey(next.entry.providers[0] ?? "", next.entry.model)
-  return { ok: true, entry: next.entry, index: next.index, attempts: state.attempts }
-}

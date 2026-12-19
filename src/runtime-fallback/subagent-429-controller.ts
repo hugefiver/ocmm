@@ -1,7 +1,6 @@
 import { log as defaultLog } from "../shared/logger.ts"
 import type { FallbackEntry } from "../shared/types.ts"
 import type { FallbackCandidateBlocker, PeekResult } from "./fallback-state.ts"
-import { Session429State, type Session429Deps } from "./subagent-429-session.ts"
 import type { RuntimeFallbackConfig } from "../config/schema.ts"
 import { canonicalizeReviewAgentName } from "../review-agents/names.ts"
 
@@ -88,8 +87,6 @@ export type SubagentInterruptionCorrelation = {
   callID?: string
   agent?: string
   taskID?: string
-  terminalTaskErrorObserved: boolean
-  retryableChildErrorObserved: boolean
   explicitlyAborted: boolean
 }
 
@@ -106,7 +103,6 @@ export type SubagentTaskPartEvidence = {
   callID?: string
   agent?: string
   taskID?: string
-  terminalTaskErrorObserved: true
 }
 
 export type SubagentCorrelationLookup = {
@@ -125,7 +121,6 @@ export type Subagent429Controller = {
   getActiveDispatchTarget(sessionID: string, snapshotId: number): Subagent429Target | undefined
   recordSessionLineage(input: SubagentSessionLineageInput): "recorded" | "untracked"
   recordTaskPart(input: SubagentTaskPartEvidence): "recorded" | "duplicate" | "untracked"
-  markRetryableChildError(childSessionID: string): void
   markExplicitAbort(childSessionID: string): void
   getInterruptionCorrelation(input: SubagentCorrelationLookup): Readonly<SubagentInterruptionCorrelation> | undefined
   claimInterruptionNotice(input: SubagentCorrelationLookup): boolean
@@ -139,6 +134,41 @@ export type Subagent429ControllerDeps = {
   logger?: Pick<typeof defaultLog, "debug" | "info" | "warn">
 }
 
+const MAX_RECOVERY_HINT_MS = 600_000
+type ScopeInfo = { key: string; scope: Subagent429Scope }
+function scopeFor(target: Subagent429Target, config: RuntimeFallbackConfig): ScopeInfo {
+  const scope = config.subagent429.providerScopes[target.providerID] ?? "model"
+  return scope === "provider"
+    ? { key: `provider:${target.providerID}`, scope }
+    : { key: `model:${target.providerID}/${target.modelID}`, scope }
+}
+function scheduleDelay(retriesUsed: number, recoveryDelayMs: number | undefined, random: () => number): number {
+  if (recoveryDelayMs !== undefined) return recoveryDelayMs > MAX_RECOVERY_HINT_MS ? 0 : Math.max(0, Math.floor(recoveryDelayMs))
+  const raw = Math.min(30_000, 1_000 * 2 ** retriesUsed)
+  return Math.floor(raw / 2 + random() * raw / 2)
+}
+function recoveryDeadline(observedAt: number, recoveryDelayMs: number | undefined): number | undefined {
+  return recoveryDelayMs !== undefined && recoveryDelayMs > 0 ? observedAt + recoveryDelayMs : undefined
+}
+function blockedUntil(last: number | undefined, now: number, cooldownSeconds: number): number {
+  return last !== undefined && last > now ? last : now + cooldownSeconds * 1_000
+}
+function candidateBlocker(blocked: ReadonlyMap<string, number>, config: RuntimeFallbackConfig, clock: () => number): FallbackCandidateBlocker {
+  return (entry) => {
+    const target: Subagent429Target = { providerID: entry.providers[0] ?? "", modelID: entry.model, entry }
+    return (blocked.get(scopeFor(target, config).key) ?? 0) > clock()
+  }
+}
+
+type Session429Deps = {
+  scheduler: Subagent429Scheduler
+  clock: () => number
+  random: () => number
+  isCurrentSnapshot: (snapshotId: number) => boolean
+  dispatchRetry?: (input: Subagent429DispatchInput) => Promise<boolean>
+  logger: { debug(...args: unknown[]): void; info(...args: unknown[]): void; warn(...args: unknown[]): void }
+}
+
 const defaultScheduler: Subagent429Scheduler = {
   schedule(delayMs, run) {
     const handle = setTimeout(() => { void run() }, delayMs)
@@ -146,8 +176,8 @@ const defaultScheduler: Subagent429Scheduler = {
   },
 }
 
-export const INACTIVE_CORRELATION_GRACE_MS = 5 * 60_000
-export const MAX_INACTIVE_CORRELATION_RECORDS = 256
+const INACTIVE_CORRELATION_GRACE_MS = 5 * 60_000
+const MAX_INACTIVE_CORRELATION_RECORDS = 256
 
 type DurableChildRecord = {
   correlation?: SubagentInterruptionCorrelation
@@ -172,10 +202,6 @@ export function createSubagent429Controller(deps: Subagent429ControllerDeps): Su
 
   function markInactive(record: DurableChildRecord): void {
     record.inactiveSince = clock()
-  }
-
-  function refreshInactiveGrace(record: DurableChildRecord): void {
-    if (record.retry === undefined) markInactive(record)
   }
 
   function pruneInactiveRecords(): void {
@@ -222,6 +248,24 @@ export function createSubagent429Controller(deps: Subagent429ControllerDeps): Su
     return `${input.parentSessionID}:${identity}`
   }
 
+  function findRecord(input: SubagentCorrelationLookup): DurableChildRecord | undefined {
+    let record = input.childSessionID === undefined ? undefined : sessions.get(input.childSessionID)
+    if (!record && input.taskID !== undefined) {
+      for (const candidate of sessions.values()) {
+        if (candidate.correlation?.taskID === input.taskID) { record = candidate; break }
+      }
+    }
+    if (!record?.correlation) return undefined
+    if (input.parentSessionID !== undefined && record.correlation.parentSessionID !== input.parentSessionID) return undefined
+    if (input.parentPartID !== undefined && !record.parentEvidenceIDs.has(input.parentPartID)) return undefined
+    return record
+  }
+
+  function createCorrelation(childSessionID: string, parentSessionID: string, agent?: string): SubagentInterruptionCorrelation {
+    const canonical = agent === undefined ? undefined : (canonicalizeReviewAgentName(agent) ?? agent)
+    return { childSessionID, parentSessionID, ...(canonical === undefined ? {} : { agent: canonical }), explicitlyAborted: false }
+  }
+
   return {
     onSessionCreated(sessionID, isChild, snapshotId) {
       pruneInactiveRecords()
@@ -229,17 +273,7 @@ export function createSubagent429Controller(deps: Subagent429ControllerDeps): Su
       // Preserve its retry state and durable correlation in that case. A
       // session.deleted call removes the record, so delete→recreate still
       // starts a fresh lifecycle below.
-      const existing = sessions.get(sessionID)
-      if (existing) {
-        const retry = existing.retry
-        if (retry && (!retry.matchesSnapshot(snapshotId) || !deps.isCurrentSnapshot(snapshotId))) {
-          retry.stop()
-          if (isChild && deps.isCurrentSnapshot(snapshotId)) {
-            existing.retry = createRetryState(sessionID, existing, snapshotId)
-          }
-        }
-        return
-      }
+      if (sessions.has(sessionID)) return
       if (!isChild) return
       const record: DurableChildRecord = {
         seenParentParts: new Set(),
@@ -316,14 +350,7 @@ export function createSubagent429Controller(deps: Subagent429ControllerDeps): Su
       const canonicalAgent = input.agent === undefined
         ? undefined
         : (canonicalizeReviewAgentName(input.agent) ?? input.agent)
-      record.correlation = {
-        childSessionID: input.childSessionID,
-        parentSessionID: input.parentSessionID,
-        ...(canonicalAgent === undefined ? {} : { agent: canonicalAgent }),
-        terminalTaskErrorObserved: false,
-        retryableChildErrorObserved: false,
-        explicitlyAborted: false,
-      }
+      record.correlation = createCorrelation(input.childSessionID, input.parentSessionID, canonicalAgent)
       return "recorded"
     },
     recordTaskPart(input) {
@@ -344,18 +371,9 @@ export function createSubagent429Controller(deps: Subagent429ControllerDeps): Su
         // ran but the correlation was empty, OR (defensively) a child that
         // was tracked but had no lineage recorded. The child/parent match is
         // implicitly satisfied because the record exists for input.childSessionID.
-        record.correlation = {
-          childSessionID: input.childSessionID,
-          parentSessionID: input.parentSessionID,
-          ...(input.agent === undefined ? {} : {
-            agent: canonicalizeReviewAgentName(input.agent) ?? input.agent,
-          }),
-          terminalTaskErrorObserved: false,
-          retryableChildErrorObserved: false,
-          explicitlyAborted: false,
-        }
+        record.correlation = createCorrelation(input.childSessionID, input.parentSessionID, input.agent)
       }
-      refreshInactiveGrace(record)
+      if (record.retry === undefined) markInactive(record)
       const key = dedupKey(input)
       if (record.seenParentParts.has(key)) return "duplicate"
       record.seenParentParts.add(key)
@@ -373,22 +391,14 @@ export function createSubagent429Controller(deps: Subagent429ControllerDeps): Su
         const canonical = canonicalizeReviewAgentName(input.agent) ?? input.agent
         record.correlation.agent = canonical
       }
-      record.correlation.terminalTaskErrorObserved = true
       return "recorded"
-    },
-    markRetryableChildError(childSessionID) {
-      pruneInactiveRecords()
-      const record = sessions.get(childSessionID)
-      if (!record?.correlation) return
-      refreshInactiveGrace(record)
-      record.correlation.retryableChildErrorObserved = true
     },
     markExplicitAbort(childSessionID) {
       pruneInactiveRecords()
       const record = sessions.get(childSessionID)
       if (!record) return
       if (record.correlation) record.correlation.explicitlyAborted = true
-      // Stop retry/timers/generations but preserve durable correlation.
+      // Stop retry/timers/generation but preserve durable correlation.
       // The identity-checked stop callback clears record.retry only.
       record.retry?.stop()
       if (record.retry === undefined) markInactive(record)
@@ -396,69 +406,16 @@ export function createSubagent429Controller(deps: Subagent429ControllerDeps): Su
     },
     getInterruptionCorrelation(input) {
       pruneInactiveRecords()
-      // Resolve by childSessionID first.
-      let record: DurableChildRecord | undefined
-      if (input.childSessionID !== undefined) {
-        record = sessions.get(input.childSessionID)
-      }
-      // taskID exact lookup scans existing records for a stored taskID.
-      // childSessionID is NEVER treated as taskID.
-      if (!record && input.taskID !== undefined) {
-        for (const candidate of sessions.values()) {
-          if (candidate.correlation?.taskID === input.taskID) {
-            record = candidate
-            break
-          }
-        }
-      }
-      if (!record?.correlation) return undefined
-      const correlation = record.correlation
-      // parentSessionID must match when supplied.
-      if (input.parentSessionID !== undefined && correlation.parentSessionID !== input.parentSessionID) {
-        return undefined
-      }
-      // parentPartID must be in evidence IDs when supplied.
-      if (input.parentPartID !== undefined && !record.parentEvidenceIDs.has(input.parentPartID)) {
-        return undefined
-      }
-      return correlation
+      return findRecord(input)?.correlation
     },
     claimInterruptionNotice(input) {
       pruneInactiveRecords()
       // Requires a resolved non-aborted correlation and an explicit lookup.taskID.
       if (input.taskID === undefined) return false
-      let record: DurableChildRecord | undefined = input.childSessionID !== undefined
-        ? sessions.get(input.childSessionID)
-        : undefined
-      // Fall back to taskID lookup if childSessionID was not supplied or did not match.
-      if (!record && input.taskID !== undefined) {
-        for (const candidate of sessions.values()) {
-          if (candidate.correlation?.taskID === input.taskID) {
-            // Still enforce parentSessionID/parentPartID when supplied.
-            if (input.parentSessionID !== undefined
-              && candidate.correlation.parentSessionID !== input.parentSessionID) {
-              continue
-            }
-            if (input.parentPartID !== undefined
-              && !candidate.parentEvidenceIDs.has(input.parentPartID)) {
-              continue
-            }
-            record = candidate
-            break
-          }
-        }
-      }
+      const record = findRecord(input)
       if (!record?.correlation) return false
       const correlation = record.correlation
       if (correlation.explicitlyAborted) return false
-      // parentSessionID must match when supplied.
-      if (input.parentSessionID !== undefined && correlation.parentSessionID !== input.parentSessionID) {
-        return false
-      }
-      // parentPartID must be in evidence IDs when supplied.
-      if (input.parentPartID !== undefined && !record.parentEvidenceIDs.has(input.parentPartID)) {
-        return false
-      }
       // When correlation already stores a task ID, the explicit value must match.
       if (correlation.taskID !== undefined && correlation.taskID !== input.taskID) {
         return false
@@ -471,4 +428,156 @@ export function createSubagent429Controller(deps: Subagent429ControllerDeps): Su
       return true
     },
   }
+}
+
+type RetryDispatch = { kind: "retry"; snapshotId: number; target: Subagent429Target; agent?: string; reason: string; scope: Subagent429Scope; scopeKey: string; retriesUsed: number; retryOrdinal: number }
+type SwitchDispatch = { kind: "switch"; snapshotId: number; target: Subagent429Target; agent?: string; reason: string; prepared: Subagent429PreparedSwitch }
+type PreparedDispatch = RetryDispatch | SwitchDispatch
+type PendingGate = { generation: number; snapshotId: number; delayReady: boolean; errorIdleObserved: boolean; started: boolean; dispatch: PreparedDispatch; cancel?: () => void }
+type ActiveDispatch = { generation: number; snapshotId: number; dispatch: PreparedDispatch; idleObserved: boolean; queuedOutcome?: QueuedOutcome; settled: boolean; accounted: boolean }
+
+class Session429State {
+  private readonly sessionID: string
+  readonly snapshotId: number
+  private readonly deps: Session429Deps
+  private readonly isLive: () => boolean
+  private readonly remove: () => void
+  private generation = 0
+  private initialPending = true
+  private pending?: PendingGate
+  private active?: ActiveDispatch
+  private readonly retryCounts = new Map<string, number>()
+  private readonly blocked = new Map<string, number>()
+  private readonly lastRecoveryDeadlines = new Map<string, number>()
+  constructor(sessionID: string, snapshotId: number, deps: Session429Deps, isLive: () => boolean, remove: () => void) {
+    this.sessionID = sessionID
+    this.snapshotId = snapshotId
+    this.deps = deps
+    this.isLive = isLive
+    this.remove = remove
+  }
+
+  matchesSnapshot(snapshotId: number): boolean { return this.snapshotId === snapshotId }
+  activeTarget(): Subagent429Target | undefined { return this.active?.dispatch.target }
+  stop(): void {
+    if (!this.isLive()) return
+    this.generation += 1
+    this.pending?.cancel?.()
+    this.pending = undefined
+    this.active = undefined
+    this.remove()
+  }
+  on429(input: Subagent429ErrorInput): Subagent429Decision {
+    if (!this.matchesSnapshot(input.snapshotId) || this.stopIfSnapshotStale()) return { handled: false }
+    const restricted = this.restriction(input)
+    if (restricted) return restricted
+    if (this.active) return this.queue429(input, this.active)
+    if (this.pending) return { handled: true, action: "duplicate-outcome", dispatchGeneration: this.generation }
+    return this.process429(input, false)
+  }
+  onOtherError(input: Subagent429OtherErrorInput): Subagent429OtherErrorDecision {
+    if (!this.matchesSnapshot(input.snapshotId) || this.stopIfSnapshotStale()) return { handled: false }
+    const active = this.active
+    if (!active) { this.stop(); return { handled: false } }
+    if (active.queuedOutcome) return { handled: true, action: "duplicate-outcome", dispatchGeneration: active.generation }
+    active.queuedOutcome = { kind: "other", snapshotId: input.snapshotId, dispatchGeneration: active.generation, runGenericFallback: input.runGenericFallback }
+    if (active.settled) this.processQueued(active)
+    return { handled: true, action: "queued-other-error", dispatchGeneration: active.generation }
+  }
+  onIdle(): Subagent429IdleResult {
+    if (this.stopIfSnapshotStale()) return { kind: "untracked", suppressIdleContinuation: false }
+    if (this.initialPending) { this.stop(); return { kind: "initial-succeeded", suppressIdleContinuation: false } }
+    if (this.pending) { this.pending.errorIdleObserved = true; this.maybeStart(this.pending); return { kind: "error-idle-observed", suppressIdleContinuation: true } }
+    const active = this.active
+    if (!active) return { kind: "untracked", suppressIdleContinuation: false }
+    if (active.queuedOutcome?.kind === "429") {
+      active.queuedOutcome.errorIdleObserved = true
+      return { kind: "queued-error-idle-observed", suppressIdleContinuation: true }
+    }
+    active.idleObserved = true
+    if (active.settled && !active.queuedOutcome) { this.stop(); return { kind: "retry-succeeded", suppressIdleContinuation: false } }
+    return { kind: "dispatch-idle-observed", suppressIdleContinuation: true }
+  }
+  private restriction(input: Subagent429ErrorInput): Subagent429Decision | undefined {
+    const config = input.runtimeConfig
+    if (!config.subagent429.enabled || !config.enabled) { this.stop(); return { handled: false } }
+    if (!config.dispatch) { this.deps.logger.info("subagent429 observe-only", this.logTarget(input.target)); this.stop(); return { handled: true, action: "observe-only" } }
+    if (this.deps.dispatchRetry) return undefined
+    this.deps.logger.warn("subagent429 dispatch stopped", { ...this.logTarget(input.target), reason: "dispatch-unavailable" })
+    this.stop(); return { handled: true, action: "stopped", reason: "dispatch-unavailable" }
+  }
+  private process429(input: Subagent429ErrorInput, errorIdleObserved: boolean): Subagent429Decision {
+    if (!this.matchesSnapshot(input.snapshotId) || this.stopIfSnapshotStale()) return { handled: false }
+    const restricted = this.restriction(input); if (restricted) return restricted
+    this.initialPending = false
+    const scope = scopeFor(input.target, input.runtimeConfig)
+    const retriesUsed = this.retryCounts.get(scope.key) ?? 0
+    const now = this.deps.clock(); const deadline = recoveryDeadline(now, input.classification.recoveryDelayMs)
+    if (deadline !== undefined) this.lastRecoveryDeadlines.set(scope.key, deadline)
+    if (retriesUsed >= input.runtimeConfig.subagent429.maxRetries) {
+      this.blocked.set(scope.key, blockedUntil(this.lastRecoveryDeadlines.get(scope.key), now, input.runtimeConfig.cooldownSeconds))
+      const prepared = input.prepareSwitch(input.target, candidateBlocker(this.blocked, input.runtimeConfig, this.deps.clock))
+      if (!prepared.ok) { this.deps.logger.warn("subagent429 switch stopped", { ...this.logTarget(input.target), reason: prepared.reason }); this.stop(); return { handled: true, action: "stopped", reason: prepared.reason } }
+      if (prepared.prepared.snapshotId !== input.snapshotId) { this.stop(); return { handled: false } }
+      const dispatch: SwitchDispatch = { kind: "switch", snapshotId: prepared.prepared.snapshotId, target: prepared.prepared.target, ...(input.agent === undefined ? {} : { agent: input.agent }), reason: input.classification.reason, prepared: prepared.prepared }
+      this.installGate(dispatch, 0, errorIdleObserved)
+      return { handled: true, action: "switch-gated", attempt: prepared.prepared.attempt, target: dispatch.target }
+    }
+    const delayMs = scheduleDelay(retriesUsed, input.classification.recoveryDelayMs, this.deps.random)
+    const dispatch: RetryDispatch = { kind: "retry", snapshotId: input.snapshotId, target: input.target, ...(input.agent === undefined ? {} : { agent: input.agent }), reason: input.classification.reason, scope: scope.scope, scopeKey: scope.key, retriesUsed, retryOrdinal: retriesUsed + 1 }
+    this.installGate(dispatch, delayMs, errorIdleObserved)
+    return { handled: true, action: "retry-gated", delayMs, retryOrdinal: dispatch.retryOrdinal, scope: dispatch.scope }
+  }
+  private queue429(input: Subagent429ErrorInput, active: ActiveDispatch): Subagent429Decision {
+    if (active.queuedOutcome) return { handled: true, action: "duplicate-outcome", dispatchGeneration: active.generation }
+    active.queuedOutcome = { kind: "429", snapshotId: input.snapshotId, dispatchGeneration: active.generation, input, errorIdleObserved: false }
+    if (active.settled) this.processQueued(active)
+    return { handled: true, action: "queued-429", dispatchGeneration: active.generation }
+  }
+  private installGate(dispatch: PreparedDispatch, delayMs: number, errorIdleObserved: boolean): void {
+    if (!this.matchesSnapshot(dispatch.snapshotId) || this.stopIfSnapshotStale()) return
+    this.pending?.cancel?.()
+    const generation = ++this.generation
+    const gate: PendingGate = { generation, snapshotId: dispatch.snapshotId, delayReady: false, errorIdleObserved, started: false, dispatch }
+    this.pending = gate
+    gate.cancel = this.deps.scheduler.schedule(delayMs, async () => {
+      if (this.stopIfSnapshotStale() || this.pending !== gate || this.generation !== generation) return
+      gate.delayReady = true; this.maybeStart(gate)
+    })
+    this.maybeStart(gate)
+  }
+  private maybeStart(gate: PendingGate): void {
+    if (this.stopIfSnapshotStale() || this.pending !== gate || gate.started || !gate.delayReady || !gate.errorIdleObserved) return
+    gate.started = true; gate.cancel?.(); this.pending = undefined
+    const active: ActiveDispatch = { generation: ++this.generation, snapshotId: gate.snapshotId, dispatch: gate.dispatch, idleObserved: false, settled: false, accounted: false }
+    this.active = active; void this.settle(active)
+  }
+  private async settle(active: ActiveDispatch): Promise<void> {
+    if (!this.isCurrent(active)) { this.stop(); return }
+    let dispatched = false
+    try { dispatched = await this.deps.dispatchRetry!({ sessionID: this.sessionID, snapshotId: active.snapshotId, ...(active.dispatch.agent === undefined ? {} : { agent: active.dispatch.agent }), target: active.dispatch.target, reason: active.dispatch.reason }) } catch { dispatched = false }
+    if (!this.isCurrent(active)) { this.stop(); return }
+    active.settled = true
+    if ((dispatched || active.queuedOutcome !== undefined) && !active.accounted && !this.account(active)) return
+    if (active.queuedOutcome) return this.processQueued(active)
+    if (active.idleObserved || !dispatched) this.stop()
+  }
+  private processQueued(active: ActiveDispatch): void {
+    const outcome = active.queuedOutcome; if (!outcome) return
+    if (!this.isCurrent(active) || outcome.snapshotId !== active.snapshotId) { this.stop(); return }
+    this.active = undefined
+    if (outcome.kind === "other") { this.stop(); void outcome.runGenericFallback(active.dispatch.target).catch(() => this.deps.logger.warn("subagent429 generic handoff failed")); return }
+    this.process429({ ...outcome.input, snapshotId: outcome.snapshotId, target: active.dispatch.target }, outcome.errorIdleObserved)
+  }
+  private account(active: ActiveDispatch): boolean {
+    if (!this.isCurrent(active)) { this.stop(); return false }
+    active.accounted = true
+    if (active.dispatch.kind === "retry") this.retryCounts.set(active.dispatch.scopeKey, active.dispatch.retriesUsed + 1)
+    else active.dispatch.prepared.commit()
+    return true
+  }
+  private isCurrent(active: ActiveDispatch): boolean { return this.isSnapshotCurrent() && this.active === active && active.generation === this.generation && active.snapshotId === this.snapshotId }
+  private isSnapshotCurrent(): boolean { return this.isLive() && this.deps.isCurrentSnapshot(this.snapshotId) }
+  private stopIfSnapshotStale(): boolean { if (this.isSnapshotCurrent()) return false; this.stop(); return true }
+  private logTarget(target: Subagent429Target): { sessionID: string; providerID: string; modelID: string } { return { sessionID: this.sessionID, providerID: target.providerID, modelID: target.modelID } }
 }

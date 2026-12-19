@@ -12,7 +12,6 @@ import type { ErrorClassification } from "./error-classifier.ts"
 import type { Subagent429Target } from "./subagent-429-controller.ts"
 import {
   applyRequirementDefaults,
-  type RuntimeFallbackDispatchReservations,
   type RuntimeFallbackSessionLifecycle,
 } from "./event-handler-support.ts"
 import { log } from "../shared/logger.ts"
@@ -31,18 +30,18 @@ export type GenericFallbackInput = {
 
 export type GenericFallbackContext = {
   lifecycle: RuntimeFallbackSessionLifecycle
-  reservations: RuntimeFallbackDispatchReservations
   isCurrentSnapshot: (snapshotId: number) => boolean
   client?: OcmmClient
   directory?: string
   clock: () => number
+  pendingTargets: Map<string, { snapshotId: number; targetModel: string }>
 }
 
 export async function runGenericFallback(
   ctx: GenericFallbackContext,
   input: GenericFallbackInput,
 ): Promise<void> {
-  const { lifecycle, reservations, client, directory, clock, isCurrentSnapshot } = ctx
+  const { lifecycle, client, directory, clock, isCurrentSnapshot, pendingTargets } = ctx
   const { sessionID, generation, snapshotId, agent, classification, requirement, state, failedTarget, runtimeConfig } = input
   const isCurrent = (): boolean =>
     lifecycle.isCurrent(sessionID, generation) && isCurrentSnapshot(snapshotId)
@@ -87,23 +86,19 @@ export async function runGenericFallback(
     return
   }
 
-  const owner = {
-    generation,
-    routeSnapshotId: snapshotId,
-    targetModel: modelKey(entry.providers[0] ?? "", entry.model),
-  }
-  if (!reservations.acquire(sessionID, owner)) {
+  const targetModel = modelKey(entry.providers[0] ?? "", entry.model)
+  const pending = pendingTargets.get(sessionID)
+  if (pending && pending.snapshotId === snapshotId) {
     log.debug(`generic fallback already reserved for session ${sessionID.slice(0, 16)}…; skipping`)
     return
   }
 
-  await lifecycle.waitForStaleDispatches(sessionID, generation)
   if (!isCurrent()) {
-    reservations.clear(sessionID, owner)
     return
   }
+  pendingTargets.set(sessionID, { snapshotId, targetModel })
   const outcome = await lifecycle.trackDispatch(sessionID, generation, dispatchFallbackRetry({
-    client: lifecycle.guardedClient(sessionID, generation, () => isCurrentSnapshot(snapshotId)),
+    client,
     sessionID,
     ...(directory === undefined ? {} : { directory }),
     ...(agent === undefined ? {} : { agent }),
@@ -111,13 +106,11 @@ export async function runGenericFallback(
     reason: classification.reason,
     isCurrent,
   }))
-  if (outcome.status === "rejected") {
-    reservations.clear(sessionID, owner)
+  if (outcome.status !== "accepted") {
+    pendingTargets.delete(sessionID)
     return
   }
-
-  const settled = reservations.settle(sessionID, owner, outcome.status)
-  if (settled && isCurrent()) {
+  if (isCurrent()) {
     commitFallback(state, entry, peek.index)
   }
 }

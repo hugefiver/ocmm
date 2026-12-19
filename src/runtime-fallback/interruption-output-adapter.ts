@@ -17,20 +17,9 @@ function text(value: unknown, keys: readonly string[]): string | undefined {
   return undefined
 }
 
-function bodyTaskID(outputText: string): string | undefined {
-  const match = /\btask_id\s*(?::=|[:=])\s*["']?([A-Za-z0-9._:-]+)/i.exec(outputText)
-  return match?.[1]
-}
-
 function toolName(input: unknown): string {
   if (!isRecord(input)) return ""
-  const direct = text(input, ["tool", "toolName", "toolID", "toolId", "name"])
-  if (direct) return direct.toLowerCase()
-  if (isRecord(input.tool)) {
-    const nested = text(input.tool, ["name", "id", "key"])
-    if (nested) return nested.toLowerCase()
-  }
-  return ""
+  return text(input, ["tool", "toolName", "name"])?.toLowerCase() ?? ""
 }
 
 function taskEvidence(
@@ -42,13 +31,11 @@ function taskEvidence(
 } {
   const metadata = isRecord(output.metadata) ? output.metadata : undefined
   const args = isRecord(input) && isRecord(input.args) ? input.args : undefined
-  const outputText = typeof output.output === "string" ? output.output : ""
 
-  const childSessionID = text(metadata, ["sessionId", "sessionID"])
-  const taskID = text(metadata, ["task_id", "taskID", "taskId"])
-    ?? text(output, ["task_id", "taskID", "taskId"])
-    ?? text(args, ["task_id", "taskID", "taskId"])
-    ?? bodyTaskID(outputText)
+  const childSessionID = text(metadata, ["sessionId"])
+  const taskID = text(metadata, ["task_id"])
+    ?? text(args, ["task_id"])
+    ?? text(output, ["task_id"])
 
   return {
     ...(childSessionID ? { childSessionID } : {}),

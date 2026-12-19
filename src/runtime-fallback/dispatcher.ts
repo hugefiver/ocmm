@@ -125,9 +125,7 @@ export async function dispatchFallbackRetry(args: DispatchArgs): Promise<Dispatc
       return { status: "rejected", reason: "stale" }
     }
 
-    let promptInvoked = false
     try {
-      promptInvoked = true
       await client.session.prompt({
         path: { id: sessionID },
         body,
@@ -143,8 +141,7 @@ export async function dispatchFallbackRetry(args: DispatchArgs): Promise<Dispatc
         `prompt dispatch failed: ${(err as Error).message} ` +
           `(will rely on next session.error for further retries)`,
       )
-      if (promptInvoked) return { status: "possibly-accepted", error: err }
-      return { status: "rejected", reason: "stale" }
+      return { status: "possibly-accepted", error: err }
     }
   } finally {
     inFlight.delete(sessionID)
