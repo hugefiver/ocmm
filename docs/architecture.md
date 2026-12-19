@@ -90,7 +90,7 @@ Priority (highest wins), implemented in `src/routing/resolver.ts`:
 
 1. **User config** — `agents[name]` override from the user's `ocmm.jsonc`. `normalizeShorthand` expands shorthand entries. `disabled: true` causes fall-through to the next tier.
 2. **Agent default** — `BUILTIN_AGENT_INDEX` from `src/data/agents.ts` (11 built-in agents).
-3. **Category default** — user `categories[name]` override, else `BUILTIN_CATEGORY_INDEX` from `src/data/categories.ts` (10 built-in categories; categories are also registered as `mode:subagent`).
+3. **Category default** — user `categories[name]` override, else `BUILTIN_CATEGORY_INDEX` from `src/data/categories.ts` (11 built-in categories; categories are also registered as `mode:subagent`).
 4. **Input variant** — synthetic entry composed from the current model + `message.variant` (the variant the user/agent explicitly requested for this turn).
 
 ### `resolveAgainstRequirement`
@@ -237,7 +237,7 @@ Interruption recovery is a documentation-level name for the `subagent-interrupti
     "maxAttempts": 3,
     "cooldownSeconds": 60,
     "retryOnStatusCodes": [402, 429, 500, 502, 503, 504],
-    "retryOnPatterns": [/* 9 patterns */],
+     "retryOnPatterns": [/* 33 patterns */],
     "subagent429": {
       "enabled": true,
       "maxRetries": 5,
@@ -346,7 +346,7 @@ src/
 ├── commands/             # built-in slash command templates
 ├── config/               # schema.ts, load.ts, normalize.ts, profiles.ts, profile-aliases.ts
 ├── data/                 # agents.ts, categories.ts (authoritative built-in definitions)
-├── hashline/             # hashline line-hashing subsystem (16 files)
+├── hashline/             # hashline line-hashing subsystem (18 files)
 ├── hooks/                # config.ts, chat-params.ts, chat-message.ts, system-transform.ts, event.ts
 │                         # + rules-injector, hashline-read-enhancer, directory-agents-injector
 ├── intent/               # model-family.ts, skill-loader.ts, prompt-loader.ts
@@ -371,7 +371,7 @@ The TypeScript plugin and Rust `ocmm-lsp` crate are built together for releases.
 
 - **Build:** `pnpm run build` — TypeScript into `dist/`, then Cargo release build copied into `dist/bin/` under both the target-triple release name and local fallback name.
 - **Typecheck:** `pnpm run typecheck` — `tsc --noEmit`, strict mode.
-- **Test:** `pnpm test` — TypeScript tests via `node --test --experimental-strip-types` (Node 22+) plus `cargo test -p ocmm-lsp --features test-hooks`. The non-default Cargo feature is test-only and is also enabled by the Nix derivation's release-profile checks; production LSP builds omit it.
+- **Test:** `pnpm test` — TypeScript tests via `node --test --experimental-strip-types` (Node 22+) plus `cargo test -p ocmm-lsp`.
 - **Runtime dep:** `zod ^4.4.3`.
 - **Dev deps:** `typescript ^6.0.3`, `@types/node ^26.0.0`, `rimraf ^6.1.3`.
 
@@ -384,13 +384,3 @@ The TypeScript plugin and Rust `ocmm-lsp` crate are built together for releases.
 - No toast notifications — logs only.
 - No quota-error regression suite — 12 classifier tests exist, but no dedicated quota suite.
 - No reserved-retry backoff.
-
-## Phase history
-
-| Phase | Commit | Summary |
-|---|---|---|
-| 1 | `eaf8ccb` | Minimal proactive routing (variant resolution + translation). Event input-shape bug surfaced (`raw.type` vs `raw.event.type`). |
-| Refactor | `e62abe6` | Renamed agents to role-descriptive names (worker→builder, explore→code-search, etc.). |
-| 2 | `efe7f13` | Categories registered as subagents + per-category prompt-appends. |
-| QA hardening | `e013518` | XDG isolation fix, shorthand redesign, `system.transform` wiring, event input bug surfaced. |
-| 3 | `b8f2ac3` | Reactive fallback fully implemented + event input bug fixed. |
