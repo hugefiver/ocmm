@@ -215,39 +215,37 @@ Do not separately commit specs or plans by default. Git writes inside disposable
 git repositories under the OS temp directory are allowed for isolated tests,
 repros, and fixtures.`
 
-type SystemMutation = "array" | "string" | "initialized" | null
-
-function prependExactSystemBlock(output: Record<string, unknown>, block: string): SystemMutation {
+function prependExactSystemBlock(output: Record<string, unknown>, block: string): boolean {
   const system = output.system
   if (Array.isArray(system)) {
-    if (system[0] === block) return null
+    if (system[0] === block) return false
     system.unshift(block)
-    return "array"
+    return true
   }
   if (typeof system === "string") {
-    if (system === block || system.startsWith(`${block}\n\n`)) return null
+    if (system === block || system.startsWith(`${block}\n\n`)) return false
     output.system = `${block}\n\n${system}`
-    return "string"
+    return true
   }
   output.system = [block]
-  return "initialized"
+  return true
 }
 
-function appendExactSystemBlock(output: Record<string, unknown>, block: string): SystemMutation {
+function appendExactSystemBlock(output: Record<string, unknown>, block: string): boolean {
   const system = output.system
   if (Array.isArray(system)) {
-    if (system.at(-1) === block) return null
+    if (system.at(-1) === block) return false
     system.push(block)
-    return "array"
+    return true
   }
   if (typeof system === "string") {
-    if (system === block || system.endsWith(`\n\n${block}`)) return null
+    if (system === block || system.endsWith(`\n\n${block}`)) return false
     output.system = `${system}\n\n${block}`
-    return "string"
+    return true
   }
-  if (system !== undefined) return null
+  if (system !== undefined) return false
   output.system = [block]
-  return "initialized"
+  return true
 }
 
 export function createSystemTransformHandler(opts: {
@@ -259,39 +257,17 @@ export function createSystemTransformHandler(opts: {
     if (!isRecord(rawInput)) return
     const sessionID = typeof rawInput.sessionID === "string" ? rawInput.sessionID : ""
     if (!sessionID) return
+    if (!isRecord(rawOutput)) return
     const merged = store.getSessionPrompt(sessionID)
     if (merged) {
-      if (!isRecord(rawOutput)) return
-      const mutation = prependExactSystemBlock(rawOutput, merged)
-      if (mutation === "array") {
-        log.info(
-          `system.transform: prepended ${merged.length} chars (sessionID=${sessionID.slice(0, 16)}…)`,
-        )
-      } else if (mutation === "string") {
-        log.info(
-          `system.transform: prepended ${merged.length} chars to string system`,
-        )
-      } else if (mutation === "initialized") {
-        log.info(
-          `system.transform: initialized system with ${merged.length} chars`,
-        )
-      }
+      if (prependExactSystemBlock(rawOutput, merged)) log.info(`system.transform: prepended ${merged.length} chars`)
     }
 
     // Commit guard injection (appended to system end, after skills prepend).
-    if (!isRecord(rawOutput)) return
-    try {
-      const config = opts.getConfig()
-      if (!hookDisabled(config, "commit-guard-injector", "commitGuardInjector")) {
-        const mutation = appendExactSystemBlock(rawOutput, COMMIT_GUARD_TEXT)
-        if (mutation === "array" || mutation === "string") {
-          log.info(`system.transform: appended commit guard (${COMMIT_GUARD_TEXT.length} chars)`)
-        } else if (mutation === "initialized") {
-          log.info(`system.transform: initialized system with commit guard (${COMMIT_GUARD_TEXT.length} chars)`)
-        }
-      }
-    } catch (err) {
-      log.warn(`system.transform: commit guard skipped due to error: ${(err as Error).message}`)
+    const config = opts.getConfig()
+    if (!hookDisabled(config, "commit-guard-injector", "commitGuardInjector")
+      && appendExactSystemBlock(rawOutput, COMMIT_GUARD_TEXT)) {
+      log.info(`system.transform: appended commit guard (${COMMIT_GUARD_TEXT.length} chars)`)
     }
   }
 }

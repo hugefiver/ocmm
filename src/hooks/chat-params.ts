@@ -39,7 +39,6 @@ import type { EffectiveRouteRegistry } from "../routing/route-registry.ts"
 import type {
   EffectiveModelRoute,
   Reasoning,
-  ReasoningLevel,
   ResolutionEntry,
   Variant,
 } from "../shared/types.ts"
@@ -76,30 +75,19 @@ function requiresReviewVariantFloor(agentName: string | undefined, family: strin
   return isReviewFloorAgent(agentName) && REVIEW_VARIANT_FLOOR_FAMILIES.has(family)
 }
 
-function floorReviewVariant(variant: Variant | undefined): Variant {
-  return variant === "xhigh" || variant === "max" ? variant : "xhigh"
+function floorReviewIntent<T extends Variant | Reasoning>(value: T | undefined): T | undefined {
+  return value === undefined || value === "xhigh" || value === "max" ? value : "xhigh" as T
 }
 
-function floorReviewReasoning(reasoning: Reasoning | undefined): ReasoningLevel {
-  return reasoning === "xhigh" || reasoning === "max" ? reasoning : "xhigh"
-}
-
-function capUnsupportedNativeMaxVariant(family: string, modelID: string, variant: Variant | undefined): Variant | undefined {
-  if ((family === "gpt" || family === "codex") && variant === "max" && !supportsNativeGptMaxReasoning(modelID)) {
-    return "xhigh"
-  }
-  return variant
-}
-
-function capUnsupportedNativeMaxReasoning(
+function capUnsupportedNativeMax<T extends Variant | Reasoning>(
   family: string,
   modelID: string,
-  reasoning: Reasoning | undefined,
-): Reasoning | undefined {
-  if ((family === "gpt" || family === "codex") && reasoning === "max" && !supportsNativeGptMaxReasoning(modelID)) {
-    return "xhigh"
+  value: T | undefined,
+): T | undefined {
+  if ((family === "gpt" || family === "codex") && value === "max" && !supportsNativeGptMaxReasoning(modelID)) {
+    return "xhigh" as T
   }
-  return reasoning
+  return value
 }
 
 function thinkingBudget(value: unknown): number | undefined {
@@ -119,7 +107,7 @@ function applyReviewOutputFloor(args: {
 }): void {
   if (!requiresReviewVariantFloor(args.agentName, args.family)) return
 
-  const floorVariant = floorReviewVariant(args.appliedVariant)
+  const floorVariant = floorReviewIntent(args.appliedVariant) as Variant
   const directEffort = args.outputOptions.reasoningEffort
   const gptMaxSupported = supportsNativeGptMaxReasoning(args.modelID)
   const directMaxSupported = directEffort === "max" && (args.family !== "gpt" && args.family !== "codex" || gptMaxSupported)
@@ -175,7 +163,7 @@ function applyHostProfileReviewFloor(args: {
   const planningIdentity = args.agentName === undefined ? null : parsePlanningAgentName(args.agentName)
   const logicalTier = reviewIdentity?.logicalTier ?? planningIdentity?.logicalTier
   const baseVariant: Variant = logicalTier === "max" ? "max" : "xhigh"
-  const appliedVariant: Variant = capUnsupportedNativeMaxVariant(family, args.input.model.modelID, baseVariant) ?? baseVariant
+  const appliedVariant: Variant = capUnsupportedNativeMax(family, args.input.model.modelID, baseVariant) ?? baseVariant
 
   const effect = translateVariant(family, appliedVariant, {
     modelID: args.input.model.modelID,
@@ -476,13 +464,13 @@ export function createChatParamsHandler(args: {
     }
     if (requiresReviewVariantFloor(agentName, family)) {
       if (appliedReasoning !== undefined) {
-        appliedReasoning = floorReviewReasoning(appliedReasoning)
+        appliedReasoning = floorReviewIntent(appliedReasoning)
       } else {
-        appliedVariant = floorReviewVariant(appliedVariant)
+        appliedVariant = floorReviewIntent(appliedVariant)
       }
     }
-    appliedReasoning = capUnsupportedNativeMaxReasoning(family, input.model.modelID, appliedReasoning)
-    appliedVariant = capUnsupportedNativeMaxVariant(family, input.model.modelID, appliedVariant)
+    appliedReasoning = capUnsupportedNativeMax(family, input.model.modelID, appliedReasoning)
+    appliedVariant = capUnsupportedNativeMax(family, input.model.modelID, appliedVariant)
 
     const effect = appliedReasoning !== undefined
       ? translateReasoning(family, appliedReasoning, {

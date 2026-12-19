@@ -60,9 +60,6 @@ export const V1_COMMAND_SKILLS = [
   "dispatching-parallel-agents",
 ] as const
 
-/** @deprecated Use V1_COMMAND_SKILLS. Kept for backward compat. */
-export const V1_SKILL_DIRS = V1_COMMAND_SKILLS
-
 export function loadV1SkillBriefs(
   rootDir: string = DEFAULT_SKILLS_ROOT,
 ): string {

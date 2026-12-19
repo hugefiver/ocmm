@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isPlannerAgent } from "./detectors.ts"
-import { classifyModelFamily, recognizeModelName, isGemini4PromptModel, isGpt63OrLaterAstraPromptModel, isKimiK31OrLaterPromptModel, isKimiPromptModel, type ModelFamily } from "./model-family.ts"
+import { classifyModelFamily, recognizeModelName, isGemini4PromptModel, isGpt63OrLaterAstraPromptModel, isKimiK31OrLaterPromptModel, isKimiPromptModel } from "./model-family.ts"
 import { log } from "../shared/logger.ts"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -92,27 +92,27 @@ export function loadAllPrompts(
     const text = loadFile(join(base, "deepwork", `${v}.md`))
     if (text == null) {
       log.debug(`prompt missing: ${workflow}/deepwork/${v}.md (root=${rootDir})`)
-    } else {
-      deepworkPrompts.set(v, text)
+      continue
     }
+    deepworkPrompts.set(v, text)
   }
   for (const name of CATEGORY_NAMES) {
     const text = loadFile(join(base, "category", `${name}.md`))
     if (text == null) {
       log.debug(`prompt missing: ${workflow}/category/${name}.md (root=${rootDir})`)
-    } else {
-      const parsed = splitCategoryPrompt(text)
-      categoryPrompts.set(name, parsed.base)
-      if (parsed.calibrations.size > 0) categoryModelCalibrations.set(name, parsed.calibrations)
+      continue
     }
+    const parsed = splitCategoryPrompt(text)
+    categoryPrompts.set(name, parsed.base)
+    if (parsed.calibrations.size > 0) categoryModelCalibrations.set(name, parsed.calibrations)
   }
   for (const name of AGENT_PROMPT_NAMES) {
     const text = loadFile(join(base, "agents", `${name}.md`))
     if (text == null) {
       log.debug(`prompt missing: ${workflow}/agents/${name}.md (root=${rootDir})`)
-    } else {
-      agentPrompts.set(name, text)
+      continue
     }
+    agentPrompts.set(name, text)
   }
   log.info(
     `loaded prompts: workflow=${workflow} deepwork=${deepworkPrompts.size}/${DEEPWORK_VARIANTS.length}, ` +
@@ -186,11 +186,13 @@ export function getCategoryModelCalibration(
   const calibrations = categoryModelCalibrations.get(name)
   const family = classifyModelFamily({ modelID })
   const model = recognizeModelName(modelID, true)
-  const variant = model?.kind === "claude" ? "claude" : model?.kind === "grok" ? "unknown"
-    : model?.kind === "swe-2" ? model.swe2OrLater ? "swe-2" : "unknown"
-    : isKimiK31OrLaterPromptModel(modelID) ? "kimi-k3-1"
-    : isKimiPromptModel(modelID) ? family === "kimi-k27" ? family : "kimi"
-    : family === "codex" ? "gpt" : family
+  let variant: string = family
+  if (model?.kind === "claude") variant = "claude"
+  else if (model?.kind === "grok") variant = "unknown"
+  else if (model?.kind === "swe-2") variant = model.swe2OrLater ? "swe-2" : "unknown"
+  else if (isKimiK31OrLaterPromptModel(modelID)) variant = "kimi-k3-1"
+  else if (isKimiPromptModel(modelID)) variant = family === "kimi-k27" ? family : "kimi"
+  else if (family === "codex") variant = "gpt"
   return calibrations?.get(variant) ?? ""
 }
 
@@ -208,10 +210,6 @@ export function getShellSafetyPrompt(): string {
 
 export function getAvoidAiSlopPrompt(): string {
   return avoidAiSlopPrompt
-}
-
-export const _internals = { classifyModelFamily } as {
-  classifyModelFamily: (o: { providerID?: string; modelID: string }) => ModelFamily
 }
 
 function splitCategoryPrompt(text: string): { base: string; calibrations: Map<string, string> } {

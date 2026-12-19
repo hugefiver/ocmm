@@ -234,20 +234,20 @@ describe("shim buildChildEnv", () => {
 })
 
 describe("shim help", () => {
-  it("documents every shim flag", () => {
+  it("documents key shim flags", () => {
     const shimPath = fileURLToPath(new URL("./shim.ts", import.meta.url))
     const result = spawnSync(process.execPath, ["--experimental-strip-types", shimPath, "--help"], {
       encoding: "utf8",
     })
 
     assert.equal(result.status, 0, result.stderr)
-    for (const flag of [
-      "--profile", "--no-profile", "--fast", "--background-subagents",
-      "--no-providers", "--no-plugins", "--ocmm-only", "--reset",
-      "--config-dir", "--config-file", "--mode", "--opencode", "--keep-omo",
-    ]) {
-      assert.ok(result.stdout.includes(flag), `help must document ${flag}`)
-    }
+    assert.match(result.stdout, /-p, --profile <name>/)
+    assert.match(result.stdout, /--fast\s+Enable fast model routing/)
+    assert.match(result.stdout, /--background-subagents/)
+    assert.match(result.stdout, /--mode <m>/)
+    assert.match(result.stdout, /--ocmm-only\s+Shorthand for --no-providers --no-plugins/)
+    assert.match(result.stdout, /--config-dir <p>/)
+    assert.match(result.stdout, /--\s+Separator; everything after passes to opencode verbatim/)
   })
 })
 

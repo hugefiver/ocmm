@@ -4,6 +4,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { defaultConfig } from "../config/schema.ts"
+import { createConfigHandler } from "../hooks/config.ts"
+import { createEffectiveRouteRegistry } from "../routing/route-registry.ts"
 import {
   loadAllPrompts,
   getDeepworkPrompt,
@@ -308,6 +311,89 @@ test("category extension seam selects model families, ignores unsupported keys, 
     assert.equal(getCategoryPrompt("deep"), "replacement-role")
     assert.equal(getCategoryModelCalibration("deep", "gpt-6-astra"), "")
   } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("prompt layers compose once in role and category contracts", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ocmm-prompt-contract-"))
+  const variants = ["default", "gpt", "gpt-6-3-astra", "claude", "codex", "planner"] as const
+  const roles = ["orchestrator", "reviewer", "planner", "clarifier", "plan-critic"] as const
+  const marker = (area: string, name: string) => `[fixture:${area}:${name}]`
+  try {
+    mkdirSync(join(root, "shared"), { recursive: true })
+    writeFileSync(join(root, "shared", "execution-guidance.md"), marker("shared", "execution"))
+    for (const workflow of WORKFLOWS) {
+      for (const role of roles) {
+        mkdirSync(join(root, workflow, "agents"), { recursive: true })
+        writeFileSync(join(root, workflow, "agents", `${role}.md`), marker("agents", role))
+      }
+      mkdirSync(join(root, workflow, "deepwork"), { recursive: true })
+      for (const variant of variants) {
+        writeFileSync(join(root, workflow, "deepwork", `${variant}.md`), marker("deepwork", variant))
+      }
+      mkdirSync(join(root, workflow, "category"), { recursive: true })
+      writeFileSync(join(root, workflow, "category", "deep.md"), marker("category", "deep"))
+
+      loadAllPrompts(root, workflow)
+      const model = workflow === "codex" ? "openai/codex-mini-latest" : "openai/gpt-6.3-astra"
+      const configured = {
+        ...defaultConfig(),
+        workflow,
+        agents: {
+          orchestrator: { model },
+          reviewer: { model },
+          planner: { model },
+          clarifier: { model },
+          "plan-critic": { model },
+        },
+        categories: { deep: { model } },
+      }
+      const target: { agent: Record<string, unknown> } = { agent: {} }
+      await createConfigHandler({
+        getConfig: () => configured,
+        skillsRoot: join(root, "skills"),
+        routeRegistry: createEffectiveRouteRegistry(),
+        getFastMode: () => false,
+      })(target, undefined)
+
+      for (const name of roles) {
+        const prompt = String((target.agent[name] as Record<string, unknown>).prompt)
+        const expected = [
+          marker("agents", name),
+          marker("shared", "execution"),
+          ...(name === "planner" ? [marker("deepwork", "planner")] : []),
+          marker("deepwork", workflow === "codex" ? "codex" : model.includes("6.3") ? "gpt-6-3-astra" : "default"),
+          ...(model.includes("6.3") ? [marker("deepwork", "gpt-6-3-astra")] : []),
+          ...(workflow === "codex" ? [marker("deepwork", "gpt")] : []),
+        ]
+        let previous = -1
+        for (const layer of [...new Set(expected)]) {
+          assert.equal(prompt.split(layer).length - 1, 1, `${workflow}/${name}/${layer}`)
+          const index = prompt.indexOf(layer)
+          assert.ok(index > previous, `${workflow}/${name}/${layer}: layer order`)
+          previous = index
+        }
+      }
+
+      const category = String((target.agent.deep as Record<string, unknown>).prompt)
+      assert.equal(category.split(marker("category", "deep")).length - 1, 1)
+      assert.equal(category.split(marker("shared", "execution")).length - 1, 1)
+      assert.equal(category.split(marker("deepwork", workflow === "codex" ? "codex" : "gpt-6-3-astra")).length - 1, 1)
+
+      const overridden = { agent: { planner: { prompt: marker("host", "override") } } }
+      await createConfigHandler({
+        getConfig: () => ({ ...defaultConfig(), workflow }),
+        skillsRoot: join(root, "skills"),
+        routeRegistry: createEffectiveRouteRegistry(),
+        getFastMode: () => false,
+      })(overridden, undefined)
+      const overridePrompt = String((overridden.agent.planner as Record<string, unknown>).prompt)
+      assert.ok(overridePrompt.includes(marker("host", "override")))
+      assert.equal(overridePrompt.includes(marker("shared", "execution")), false)
+    }
+  } finally {
+    loadAllPrompts(join(process.cwd(), "prompts"), "v1")
     rmSync(root, { recursive: true, force: true })
   }
 })

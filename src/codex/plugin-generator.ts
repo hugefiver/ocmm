@@ -1,27 +1,26 @@
 import {
   cpSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
-  type Stats,
   writeFileSync,
 } from "node:fs"
-import { basename, dirname, extname, join, relative, resolve, sep } from "node:path"
+import { basename, extname, join, relative, resolve, sep } from "node:path"
 
 import { type OcmmConfig } from "../config/schema.ts"
 import { loadConfig, type ConfigHost } from "../config/load.ts"
 import { createConfigHandler } from "../hooks/config.ts"
 import { classifyModelFamily, isGpt61OrLaterSolModel, isGpt6AstraModel, isGpt6LunaModel, supportsNativeGptMaxReasoning } from "../intent/model-family.ts"
 import { getDelegationHandoff, loadAllPrompts } from "../intent/prompt-loader.ts"
-import { DEFAULT_SKILLS_ROOT, loadSharedSkills, loadV1SkillBriefs, V1_SKILL_DIRS } from "../intent/skill-loader.ts"
+import { DEFAULT_SKILLS_ROOT, loadSharedSkills, loadV1SkillBriefs, V1_COMMAND_SKILLS } from "../intent/skill-loader.ts"
 import { LOGICAL_TIER_ORDER } from "../logical-tiers/names.ts"
 import { createBuiltinMcps, loadMcpJsonSync, mergeMcpServers } from "../mcp/index.ts"
 import { PLANNING_AGENT_NAMES, parsePlanningAgentName } from "../planning-agents/names.ts"
 import { parseReviewAgentName } from "../review-agents/names.ts"
 import { resolveEffectiveRequirement } from "../routing/resolver.ts"
+import { createEffectiveRouteRegistry } from "../routing/route-registry.ts"
 import { translateVariant } from "../routing/variant-translator.ts"
 import { isRecord } from "../shared/logger.ts"
 import type { FallbackEntry, ModelRequirement, Variant } from "../shared/types.ts"
@@ -154,7 +153,7 @@ export async function generateCodexPlugin(options: {
   })
   writeCodexAgents(pluginRoot, agents)
   if (projectAgentsRoot) {
-    writeProjectCodexAgents(projectRoot, projectAgentsRoot, agents)
+    writeProjectCodexAgents(projectAgentsRoot, agents)
   }
   const skillCount = writeCodexSkills({
     config: loaded.config,
@@ -201,9 +200,12 @@ export async function buildCodexAgents(args: {
   // Codex embeds the same default brief used by OpenCode's runtime injection.
   const skillBriefs = loadV1SkillBriefs(args.skillsRoot ?? DEFAULT_SKILLS_ROOT)
   const target: { agent: Record<string, unknown> } = { agent: {} }
+  const routeRegistry = createEffectiveRouteRegistry()
   const selections = new Map<string, { entry?: FallbackEntry; variant?: Variant; model: string }>()
   const handler = createConfigHandler({
     getConfig: () => args.config,
+    routeRegistry,
+    getFastMode: () => false,
     cwd: args.mcpCwd ?? args.cwd,
     skillsRoot: args.skillsRoot ?? DEFAULT_SKILLS_ROOT,
     selectRegistrationModel: ({ agentName, requirement, requirementSource }) => {
@@ -387,11 +389,9 @@ function writeCodexAgents(pluginRoot: string, agents: readonly CodexAgentSpec[])
   writeAgentFiles(agentsDir, agents)
 }
 
-function writeProjectCodexAgents(projectRoot: string, agentsRoot: string, agents: readonly CodexAgentSpec[]): void {
-  const safetyRoot = resolve(agentsRoot).startsWith(`${resolve(projectRoot)}${sep}`)
-    ? projectRoot
-    : dirname(dirname(agentsRoot))
-  resetGeneratedDir(agentsRoot, safetyRoot)
+function writeProjectCodexAgents(agentsRoot: string, agents: readonly CodexAgentSpec[]): void {
+  rmSync(agentsRoot, { recursive: true, force: true })
+  mkdirSync(agentsRoot, { recursive: true })
   writeAgentFiles(agentsRoot, agents)
 }
 
@@ -423,19 +423,17 @@ function writeCodexSkills(args: {
     const codexName = skill.name === "report-fidelity" ? "deepwork-report-fidelity" : basename(skill.path)
     if (skill.name === "report-fidelity" && (disabled.has(skill.name) || disabled.has(codexName))) continue
     const target = join(outDir, codexName)
-    copySkillDirectory(skill.path, target)
-    normalizeSkillForCodex(target, skill.name === "report-fidelity" ? codexName : undefined)
+    copySkillDirectory(skill.path, target, skill.name === "report-fidelity" ? codexName : undefined)
     count += 1
   }
 
-  for (const name of V1_SKILL_DIRS) {
+  for (const name of V1_COMMAND_SKILLS) {
     const codexName = `deepwork-${name}`
     if (disabled.has(name) || disabled.has(codexName)) continue
     const source = join(args.skillsRoot, "v1", name)
     if (!existsSync(join(source, "SKILL.md"))) continue
     const target = join(outDir, codexName)
-    copySkillDirectory(source, target)
-    normalizeSkillForCodex(target, codexName)
+    copySkillDirectory(source, target, codexName)
     count += 1
   }
 
@@ -888,45 +886,13 @@ function formatFallbackEntry(entry: FallbackEntry): string {
   return provider ? `${provider}/${entry.model}` : entry.model
 }
 
-function copySkillDirectory(source: string, target: string): void {
-  requireRealSkillSourceDirectory(source)
+function copySkillDirectory(source: string, target: string, name?: string): void {
   rmSync(target, { recursive: true, force: true })
   cpSync(source, target, {
     recursive: true,
-    filter: (path) => {
-      const stats = lstatSync(path)
-      if (stats.isSymbolicLink()) return false
-      return !isCodexRuntimeExcludedPath(source, path)
-    },
+    filter: (path) => !isCodexRuntimeExcludedPath(source, path),
   })
-  normalizeCopiedSkillText(target)
-}
-
-function requireRealSkillSourceDirectory(source: string): void {
-  let stats: Stats
-  try {
-    stats = lstatSync(source)
-  } catch (error) {
-    throw new Error(`Codex skill source is missing or inaccessible: ${source}`, { cause: error })
-  }
-  if (stats.isSymbolicLink()) {
-    throw new Error(`Codex skill source must be a real directory, not a symbolic link or junction: ${source}`)
-  }
-  if (!stats.isDirectory()) {
-    throw new Error(`Codex skill source must be a real directory: ${source}`)
-  }
-}
-
-export function normalizeCopiedSkillText(root: string): void {
-  for (const path of listRegularFiles(root)) {
-    const filename = basename(path)
-    if (!CODEX_SKILL_TEXT_EXTENSIONS.has(extname(filename).toLowerCase())) {
-      continue
-    }
-    const original = readFileSync(path, "utf8")
-    const normalized = original.replace(/\r\n?/g, "\n")
-    if (normalized !== original) writeFileSync(path, normalized, "utf8")
-  }
+  normalizeSkillForCodex(target, name)
 }
 
 function isCodexRuntimeExcludedPath(skillDir: string, path: string): boolean {
@@ -941,8 +907,7 @@ function isCodexRuntimeExcludedPath(skillDir: string, path: string): boolean {
 
 export function normalizeSkillForCodex(skillDir: string, name?: string): void {
   const skillPath = join(skillDir, "SKILL.md")
-  requireRealSkillDocument(skillPath)
-  let text = readFileSync(skillPath, "utf8")
+  let text = readFileSync(skillPath, "utf8").replace(/\r\n?/g, "\n")
   text = text.replace(/^(?:\s*<!--[\s\S]*?-->\s*)+(?=---\s*\r?\n)/, "")
   if (name) text = text.replace(/^name:\s*.+$/m, `name: ${name}`)
   if (!text.includes("## Codex Compatibility")) {
@@ -956,43 +921,26 @@ export function normalizeSkillForCodex(skillDir: string, name?: string): void {
     text,
     "utf8",
   )
-  sanitizeSkillAgentMetadata(skillDir)
-}
 
-function requireRealSkillDocument(skillPath: string): void {
-  let stats: Stats
-  try {
-    stats = lstatSync(skillPath)
-  } catch (error) {
-    throw new Error(`Codex skill document is missing or inaccessible: ${skillPath}`, { cause: error })
-  }
-  if (stats.isSymbolicLink()) {
-    throw new Error(`Codex skill document must be a real regular file, not a symbolic link or junction: ${skillPath}`)
-  }
-  if (!stats.isFile()) {
-    throw new Error(`Codex skill document must be a real regular file: ${skillPath}`)
-  }
-}
-
-function sanitizeSkillAgentMetadata(skillDir: string): void {
-  const agentsDir = join(skillDir, "agents")
-  if (!existsSync(agentsDir)) return
-  for (const path of listRegularFiles(agentsDir)) {
-    if (!/\.(ya?ml)$/i.test(path)) continue
+  for (const path of listRegularFiles(skillDir)) {
+    if (path === skillPath) continue
+    const filename = basename(path)
+    if (!CODEX_SKILL_TEXT_EXTENSIONS.has(extname(filename).toLowerCase())) continue
     const original = readFileSync(path, "utf8")
-    const sanitized = removeYamlBlock(original, "search_terms")
-    if (sanitized !== original) writeFileSync(path, sanitized, "utf8")
+    let normalized = original.replace(/\r\n?/g, "\n")
+    if (/(?:^|[\\/])agents[\\/][^\\/]+\.ya?ml$/i.test(path)) {
+      normalized = removeYamlBlock(normalized, "search_terms")
+    }
+    if (normalized !== original) writeFileSync(path, normalized, "utf8")
   }
 }
 
 function listRegularFiles(root: string): string[] {
   const out: string[] = []
-  for (const entry of readdirSync(root)) {
-    const path = join(root, entry)
-    const stats = lstatSync(path)
-    if (stats.isSymbolicLink()) continue
-    if (stats.isDirectory()) out.push(...listRegularFiles(path))
-    else if (stats.isFile()) out.push(path)
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, entry.name)
+    if (entry.isDirectory()) out.push(...listRegularFiles(path))
+    else if (entry.isFile()) out.push(path)
   }
   return out
 }

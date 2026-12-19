@@ -4,11 +4,11 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
-import { buildSkillCommand, loadSharedSkills, loadV1SkillCommands, loadV1SkillBriefs, V1_BRIEF_SKILLS, V1_COMMAND_SKILLS, V1_SKILL_DIRS } from "./skill-loader.ts"
+import { buildSkillCommand, loadSharedSkills, loadV1SkillCommands, loadV1SkillBriefs, V1_BRIEF_SKILLS, V1_COMMAND_SKILLS } from "./skill-loader.ts"
 
 function makeSkillsRoot(): string {
   const root = mkdtempSync(join(tmpdir(), "ocmm-skills-"))
-  for (const dir of V1_SKILL_DIRS) {
+  for (const dir of V1_COMMAND_SKILLS) {
     mkdirSync(join(root, "v1", dir), { recursive: true })
   }
   return root
@@ -131,7 +131,7 @@ test("buildSkillCommand wraps a SKILL.md body as an OpenCode command template", 
 test("loadV1SkillCommands wraps v1 skills and applies disable filters", () => {
   const root = makeSkillsRoot()
   try {
-    for (const dir of V1_SKILL_DIRS) {
+    for (const dir of V1_COMMAND_SKILLS) {
       writeSkill(join(root, "v1"), dir, dir, `${dir} skill`)
     }
 

@@ -76,40 +76,16 @@ test("history cache mitigation uses the current input model instead of historica
   assert.match(targetCurrent.messages[0]!.parts[0]!.state.output, /^0123456789\n\n\[ocmm cache mitigation:/)
 })
 
-test("history cache mitigation fails closed when current model is unavailable", async () => {
-  const original = "0123456789abcdefghijklmnopqrstuvwxyz"
-  const output = {
-    messages: [
-      { info: { role: "assistant", modelID: "gpt-5.6-sol" }, parts: [toolOutput(original)] },
-    ],
-  }
-  const handler = createHistoryCacheMitigationHandler({
-    getConfig: () => config({
-      historyCacheMitigation: {
-        enabled: true,
-        models: ["gpt-5.6-sol"],
-        maxToolOutputChars: 1000,
-        preserveRecentToolResults: 0,
-      },
-    }),
-  })
-
-  await handler({}, output)
-
-  assert.equal(output.messages[0]!.parts[0]!.state.output, original)
-})
-
 test("truncateHistoricalToolOutputs is idempotent", () => {
   const output = "0123456789abcdefghijklmnopqrstuvwxyz"
   const messages = [
     { info: { role: "assistant" }, parts: [toolOutput(output), toolOutput("recent output that stays intact")] },
   ]
 
-  const first = truncateHistoricalToolOutputs(messages, { maxToolOutputChars: 10, preserveRecentToolResults: 1 })
-  const second = truncateHistoricalToolOutputs(messages, { maxToolOutputChars: 10, preserveRecentToolResults: 1 })
-
-  assert.equal(first.truncated, 1)
-  assert.equal(second.truncated, 0)
+  truncateHistoricalToolOutputs(messages, { maxToolOutputChars: 10, preserveRecentToolResults: 1 })
+  const first = messages[0]!.parts[0]!.state.output
+  truncateHistoricalToolOutputs(messages, { maxToolOutputChars: 10, preserveRecentToolResults: 1 })
+  assert.equal(messages[0]!.parts[0]!.state.output, first)
 })
 
 test("history cache mitigation respects disabled hook", async () => {

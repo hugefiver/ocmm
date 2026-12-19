@@ -29,7 +29,6 @@ import { parsePlanningAgentName } from "../planning-agents/names.ts"
 import { expandReviewAgents, isExpandedReviewAgentDisabled } from "../review-agents/expand.ts"
 import { isReviewAgentName, parseReviewAgentName } from "../review-agents/names.ts"
 import { createCategoryAvailabilityDiagnosticReporter } from "./category-availability-diagnostics.ts"
-import { createSubagentDepthDiagnosticReporter, type SubagentDepthDiagnosticLogger } from "./subagent-depth-diagnostics.ts"
 
 const COMPAT_AGENT_ALIASES = [
   { alias: "explore", target: "code-search" },
@@ -510,7 +509,12 @@ export type ConfigHandlerBaseArgs = {
   getConfig: () => OcmmConfig
   skillsRoot?: string
   cwd?: string
-  logger?: SubagentDepthDiagnosticLogger
+  logger?: {
+    info(...args: unknown[]): void
+    warn(...args: unknown[]): void
+  }
+  routeRegistry: EffectiveRouteRegistry
+  getFastMode: () => boolean
   selectRegistrationModel?: (input: {
     agentName: string
     requirement: ModelRequirement
@@ -518,20 +522,7 @@ export type ConfigHandlerBaseArgs = {
     selectedModel: string
   }) => string | undefined
 }
-
-export type ConfigHandlerRouteMode =
-  | {
-      routeRegistry: EffectiveRouteRegistry
-      getFastMode: () => boolean
-      registeredAgentModels?: never
-    }
-  | {
-      routeRegistry?: undefined
-      getFastMode?: undefined
-      registeredAgentModels?: Map<string, string>
-    }
-
-type ConfigHandlerArgs = ConfigHandlerBaseArgs & ConfigHandlerRouteMode
+type ConfigHandlerArgs = ConfigHandlerBaseArgs
 
 type RouteBuild = {
   fastMode: boolean
@@ -542,19 +533,6 @@ type PrimarySelection = {
   model: string
   promptModel?: string
   source: PrimarySource
-}
-
-function hasRouteRegistry(
-  args: ConfigHandlerArgs,
-): args is ConfigHandlerBaseArgs & Extract<ConfigHandlerRouteMode, { routeRegistry: EffectiveRouteRegistry }> {
-  return args.routeRegistry !== undefined
-}
-
-function requirementSourceForRoute(source: string): RequirementSource {
-  if (source === "user-config" || source === "agent-default" || source === "category-default") {
-    return source
-  }
-  throw new Error(`unsupported route requirement source: ${source}`)
 }
 
 function resolveRouteRequirement(cfg: OcmmConfig, agentName: string): {
@@ -570,7 +548,7 @@ function resolveRouteRequirement(cfg: OcmmConfig, agentName: string): {
   if (!resolved) return null
   return {
     requirement: resolved.requirement,
-    source: requirementSourceForRoute(resolved.source),
+    source: resolved.source as RequirementSource,
   }
 }
 
@@ -633,18 +611,13 @@ function isCompatAliasDisabled(alias: string, target: string, agents: OcmmConfig
   )
 }
 
-function cloneAgentMap(agentMap: Record<string, unknown>): Record<string, unknown> {
-  return structuredClone(agentMap)
-}
-
 function allowCatalogUpgrade(args: {
-  registryManaged: boolean
   cfg: OcmmConfig
   agentName: string
   requested: boolean
 }): boolean {
   if (!args.requested) return false
-  return args.registryManaged || !hasExplicitRouteSelection(args.cfg, args.agentName)
+  return !hasExplicitRouteSelection(args.cfg, args.agentName)
 }
 
 type ManagedAgentProfile = {
@@ -693,7 +666,7 @@ function selectedProviderCatalogModels(
 }
 
 function registerEffectiveRoute(args: {
-  build?: RouteBuild
+  build: RouteBuild
   agentMap: Record<string, unknown>
   target: Record<string, unknown>
   cfg: OcmmConfig
@@ -702,7 +675,6 @@ function registerEffectiveRoute(args: {
   requirementSource: RequirementSource
   primary: PrimarySelection
 }): void {
-  if (!args.build) return
   const route = buildEffectiveModelRoute({
     selectedModel: args.primary.model,
     requirement: args.requirement,
@@ -721,25 +693,18 @@ export function createConfigHandler(
   args: ConfigHandlerArgs,
 ): (input: unknown, output: unknown) => Promise<void> {
   const logger = args.logger ?? log
-  const reportSubagentDepth = createSubagentDepthDiagnosticReporter(logger)
-  const reportCategoryAvailability = createCategoryAvailabilityDiagnosticReporter(logger)
+  const reportCategoryAvailability = createCategoryAvailabilityDiagnosticReporter()
   const skillRegistrations = new WeakMap<Record<string, unknown>, SkillRegistration>()
   const agentBriefRegistrations = new WeakMap<Record<string, unknown>, Map<string, string>>()
   const compatPromptRegistrations = new WeakMap<Record<string, unknown>, Map<string, string>>()
 
   return async (rawInput, _output) => {
-    const registryManaged = hasRouteRegistry(args)
-    if (!registryManaged) args.registeredAgentModels?.clear()
-    const compatibilityConfig = registryManaged ? undefined : args.getConfig()
-    const generation = registryManaged ? args.routeRegistry.beginBuild() : undefined
+    const generation = args.routeRegistry.beginBuild()
     if (!isRecord(rawInput)) return
 
     const target = isRecord(rawInput.config) ? rawInput.config : rawInput
-    const routeBuild = registryManaged
-      ? { fastMode: args.getFastMode(), nextRoutes: new Map<string, ReturnType<typeof buildEffectiveModelRoute>>() }
-      : undefined
-    const cfg = compatibilityConfig ?? args.getConfig()
-    reportSubagentDepth(target, cfg)
+    const routeBuild = { fastMode: args.getFastMode(), nextRoutes: new Map<string, ReturnType<typeof buildEffectiveModelRoute>>() }
+    const cfg = args.getConfig()
     const registered = registerSkillsAndCommands(target, cfg, args.skillsRoot, skillRegistrations)
     const avoidAiSlopBrief = registered.avoidAiSlop ? getAvoidAiSlopPrompt().trim() : ""
     const registeredMcps = registerMcps(target, cfg, args.cwd)
@@ -755,16 +720,11 @@ export function createConfigHandler(
         agentBriefRegistrations.delete(target)
       }
       logger.info(`config: registered ${registered.skills} skills, ${registered.commands} commands, ${registeredMcps} MCPs`)
-      if (registryManaged && routeBuild && generation !== undefined) {
-        args.routeRegistry.publish(generation, routeBuild.nextRoutes)
-      }
+      args.routeRegistry.publish(generation, routeBuild.nextRoutes)
       return
     }
 
-    if (!registryManaged && !isRecord(target.agent)) target.agent = {}
-    const agentMap = registryManaged
-      ? cloneAgentMap(isRecord(target.agent) ? target.agent : {})
-      : target.agent as Record<string, unknown>
+    const agentMap = structuredClone(isRecord(target.agent) ? target.agent : {})
     const agentBriefs = new Map<string, string>()
     const existingModels = new Map<string, string>()
     const existingPrompts = new Set<string>()
@@ -835,8 +795,7 @@ export function createConfigHandler(
         requirementSource: effective.source,
         existingModel: existingModels.get(a.name),
         allowCatalogUpgrade: allowCatalogUpgrade({
-          registryManaged,
-          cfg,
+           cfg,
           agentName: a.name,
           requested: true,
         }),
@@ -892,8 +851,7 @@ export function createConfigHandler(
         requirementSource: effective.source,
         existingModel: existingModels.get(profile.name),
         allowCatalogUpgrade: allowCatalogUpgrade({
-          registryManaged,
-          cfg,
+           cfg,
           agentName: profile.name,
           requested: !profile.suppressCatalogUpgrade,
         }),
@@ -941,7 +899,7 @@ export function createConfigHandler(
         // Opt-in category: register only when the user explicitly names it in
         // `categories` or `agents` config.
         if (!hasOwnAgentEntry(cfg, c.name) && cfg.categories?.[c.name] === undefined) continue
-      } else if (registryManaged && hasOwnAgentEntry(cfg, c.name) && !agentOverride?.requirement?.fallbackChain?.length) {
+      } else if (hasOwnAgentEntry(cfg, c.name) && !agentOverride?.requirement?.fallbackChain?.length) {
         continue
       }
       const categoryOverride = normalizeShorthand(cfg.categories?.[c.name])
@@ -957,7 +915,6 @@ export function createConfigHandler(
         requirementSource: effective.source,
         existingModel: existingModels.get(c.name),
         allowCatalogUpgrade: allowCatalogUpgrade({
-          registryManaged,
           cfg,
           agentName: c.name,
           requested: true,
@@ -1044,7 +1001,7 @@ export function createConfigHandler(
       }
     }
 
-    if (registryManaged && cfg.categories) {
+    if (cfg.categories) {
       for (const name of Object.keys(cfg.categories)) {
         if (disabled.has(name)) continue
         if (BUILTIN_AGENTS.some((a) => a.name === name)) continue
@@ -1106,7 +1063,6 @@ export function createConfigHandler(
       agentMap,
       disabled,
       cfg,
-      registryManaged,
       existingModels,
       existingPrompts,
       primarySelections,
@@ -1117,7 +1073,7 @@ export function createConfigHandler(
     registerDefaultPermissions(target, agentMap)
 
     for (const { alias, target: compatTarget } of COMPAT_AGENT_ALIASES) {
-      if (!routeBuild || disabled.has(alias) || disabled.has(compatTarget) || isCompatAliasDisabled(alias, compatTarget, cfg.agents)) continue
+      if (disabled.has(alias) || disabled.has(compatTarget) || isCompatAliasDisabled(alias, compatTarget, cfg.agents)) continue
       const currentTarget = agentMap[compatTarget]
       const aliasEntry = agentMap[alias]
       const targetRoute = routeBuild.nextRoutes.get(compatTarget)
@@ -1148,24 +1104,14 @@ export function createConfigHandler(
       })
     }
 
-    if (!registryManaged) {
-      for (const [name, raw] of Object.entries(agentMap)) {
-        if (isRecord(raw) && typeof raw.model === "string") {
-          args.registeredAgentModels?.set(name, raw.model)
-        }
-      }
-    }
-
     logger.info(
       `config: registered ${Object.keys(agentMap).length} agents (built-in + categories + user), ${registered.skills} skills, ${registered.commands} commands, ${registeredMcps} MCPs`,
     )
-    if (registryManaged && routeBuild && generation !== undefined && args.routeRegistry.publish(generation, routeBuild.nextRoutes)) {
+    if (args.routeRegistry.publish(generation, routeBuild.nextRoutes)) {
       target.agent = agentMap
     }
-    if (!registryManaged || target.agent === agentMap) {
-      agentBriefRegistrations.set(target, agentBriefs)
-      compatPromptRegistrations.set(target, compatAliasPrompts)
-    }
+    agentBriefRegistrations.set(target, agentBriefs)
+    compatPromptRegistrations.set(target, compatAliasPrompts)
   }
 }
 
@@ -1229,7 +1175,6 @@ function registerCompatAgentAliases(args: {
   agentMap: Record<string, unknown>
   disabled: Set<string>
   cfg: OcmmConfig
-  registryManaged: boolean
   existingModels: ReadonlyMap<string, string>
   existingPrompts: ReadonlySet<string>
   primarySelections: ReadonlyMap<string, PrimarySelection>
@@ -1239,12 +1184,12 @@ function registerCompatAgentAliases(args: {
 }): void {
   for (const { alias, target: targetName } of COMPAT_AGENT_ALIASES) {
     if (args.disabled.has(alias) || args.disabled.has(targetName) || isCompatAliasDisabled(alias, targetName, args.cfg.agents)) {
-      if (args.registryManaged) delete args.agentMap[alias]
+      delete args.agentMap[alias]
       continue
     }
     const source = args.agentMap[targetName]
     if (!isRecord(source) || source.disable === true) {
-      if (args.registryManaged) delete args.agentMap[alias]
+      delete args.agentMap[alias]
       continue
     }
     if (!args.existingPrompts.has(targetName) && typeof source.prompt === "string") {

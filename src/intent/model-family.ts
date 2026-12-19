@@ -4,38 +4,6 @@
  * Pure name recognition shared by prompt, capability, and catalog routing.
  */
 
-const DOTTED_VENDOR_MODEL_PREFIXES: Record<string, RegExp> = {
-  openai: /^(?:gpt-|o\d|chatgpt-|codex-)/,
-  anthropic: /^claude-/,
-  google: /^gemini-/,
-  zhipu: /^glm-/,
-  deepseek: /^deepseek-/,
-}
-
-function stripDottedVendorModelPrefix(name: string): string {
-  const parts = name.split(".")
-  const directVendor = parts[0]?.toLowerCase()
-  const directModelStart = parts.slice(1).join(".")
-  const directPattern = directVendor ? DOTTED_VENDOR_MODEL_PREFIXES[directVendor] : undefined
-  if (directPattern?.test(directModelStart.toLowerCase())) return directModelStart
-
-  const region = parts[0]?.toLowerCase()
-  const regionalVendor = parts[1]?.toLowerCase()
-  const regionalModelStart = parts.slice(2).join(".")
-  const regionalPattern = regionalVendor ? DOTTED_VENDOR_MODEL_PREFIXES[regionalVendor] : undefined
-  if (/^(?:[a-z]{2}|[a-z]{2}-[a-z]+-\d+)$/.test(region ?? "") && regionalPattern?.test(regionalModelStart.toLowerCase())) {
-    return regionalModelStart
-  }
-  return name
-}
-
-/** Strip the leading "providerId/" and known dotted vendor namespace if present. */
-export function extractModelName(fullId: string): string {
-  const idx = fullId.lastIndexOf("/")
-  const name = idx >= 0 ? fullId.slice(idx + 1) : fullId
-  return stripDottedVendorModelPrefix(name)
-}
-
 type ModelKind = "gpt" | "codex" | "claude" | "grok" | "gemini" | "kimi" | "minimax" | "glm" | "deepseek" | "swe-2" | "o-series"
 type Version = [number, number, number]
 
@@ -243,10 +211,6 @@ export function recognizeModelName(modelID: string, promptAliases = false): {
   }
 }
 
-export function isGptModel(modelID: string): boolean {
-  return recognizeModelName(modelID)?.kind === "gpt"
-}
-
 export function parseGptVersion(modelID: string): [number, number, number] | null {
   const model = recognizeModelName(modelID)
   return model?.kind === "gpt" ? model.version : null
@@ -300,10 +264,6 @@ export function isMiniModel(modelID: string): boolean {
   return recognizeModelName(modelID)?.mini ?? false
 }
 
-export function isClaudeModel(modelID: string): boolean {
-  return recognizeModelName(modelID)?.kind === "claude"
-}
-
 export function isClaudeOpus5Model(modelID: string): boolean {
   const model = recognizeModelName(modelID)
   return model?.opus === true && model.version?.[0] === 5
@@ -315,15 +275,6 @@ export function isClaudeOpus47OrLaterModel(modelID: string): boolean {
   if (model?.fable) return true
   const version = model?.version
   return model?.opus === true && version != null && (version[0] > 4 || (version[0] === 4 && version[1] >= 7))
-}
-
-export function isKimiK2Model(modelID: string): boolean {
-  const model = recognizeModelName(modelID)
-  return model?.kind === "kimi" && model.kimiAlias !== 8
-}
-
-export function isKimiK27Model(modelID: string): boolean {
-  return recognizeModelName(modelID)?.kimi27 ?? false
 }
 
 /** Kimi prompt selection spans generations without changing effort-family routing. */
@@ -343,18 +294,6 @@ export function isGemini4PromptModel(modelID: string): boolean {
 }
 
 /** Devin SWE-2 effort lanes. This is a prompt match, not a Kimi reasoning family. */
-export function isSwe2Model(modelID: string): boolean {
-  return recognizeModelName(modelID)?.kind === "swe-2"
-}
-
-export function isMiniMaxModel(modelID: string): boolean {
-  return recognizeModelName(modelID)?.kind === "minimax"
-}
-
-export function isGlmModel(modelID: string): boolean {
-  return recognizeModelName(modelID)?.kind === "glm"
-}
-
 export function isDeepSeekModel(modelID: string, providerID?: string): boolean {
   const model = recognizeModelName(modelID)
   return model ? model.kind === "deepseek" : (providerID?.toLowerCase().includes("deepseek") ?? false)
