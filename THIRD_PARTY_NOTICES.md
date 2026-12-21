@@ -151,7 +151,7 @@ Applies to `skills/coding-agent-sessions/` and its packaged Codex copy under `pl
 - Relevant upstream history includes commits `dff394666c766a1e683e71f4d68a2f6b66986eea`, `f2a1d761b93c4e75e7a1aec20a0a97c51667f645`, `aaaba202bcf2cd8ed84020f9dda31ef7ab309cc2`, and `cb8d15136bb395af7368cc8ce2528f12ac277c5e`
 - Upstream attribution: Copyright (c) Yeongyu Kim and contributors
 - Local modifications: development-only upstream files (`.gitignore`, `.npmignore`, `pyrightconfig.json`, `scripts/tests/`) are omitted from this tree. The local Python 3.11+ standard-library implementation is retained rather than adopting the upstream Bun/TypeScript rewrite, and carries local modifications backported from upstream through `573e7885f6` (`~/.omo` discovery for `senpi`, intermediate `user_message` search matching, `sys.dont_write_bytecode = True` / `python3 -B`, and host-neutral OpenCode subagent examples).
-- Other local adaptations informed by `code-yeongyu/oh-my-openagent` (including `skills/frontend/`, `skills/debugging/`, `skills/remove-ai-slops/`, and concurrency/provenance/cleanup guidance informed by commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, and `573e7885f6`) are maintained host-neutral adaptations rather than verbatim upstream copies.
+- Other local adaptations informed by `code-yeongyu/oh-my-openagent` (including `skills/frontend/`, `skills/debugging/`, `skills/remove-ai-slops/`, and concurrency/provenance/cleanup/visual-research guidance informed by commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, `573e7885f6`, and `d6cd0295df`) are maintained host-neutral adaptations rather than verbatim upstream copies.
 
 ```text
 # License
@@ -244,7 +244,7 @@ management and policies by vote, contract, or otherwise. Control can be direct o
 
 Applies to `skills/frontend/` and its packaged Codex copy under `plugins/deepwork/skills/frontend/`.
 
-- `skills/frontend/SKILL.md`, `references/design/README.md`, `references/design/_INDEX.md`, `references/design/aside.md`, `references/design/clone-from-url.md`, `references/design/design-system-architecture.md`, `references/design/interaction-skill.md`, `references/design/react-dev-tooling-skill.md`, `references/perfection/README.md`, `references/perfection/react-perf-tooling.md`, `references/perfection/state-and-flow.md`, `references/visual-qa.md`, and `scripts/perfection/lighthouse-audit.py` are maintained local files.
+- `skills/frontend/SKILL.md`, `references/design/README.md`, `references/design/_INDEX.md`, `references/design/aside.md`, `references/design/clone-from-url.md`, `references/design/design-system-architecture.md`, `references/design/dribbble.md`, `references/design/interaction-skill.md`, `references/design/react-dev-tooling-skill.md`, `references/perfection/README.md`, `references/perfection/react-perf-tooling.md`, `references/perfection/state-and-flow.md`, `references/visual-qa.md`, and `scripts/perfection/lighthouse-audit.py` are maintained local files.
 - `aside.md` and `clone-from-url.md` follow the workflow lineage of MIT-licensed `JCodesMore/ai-website-cloner-template` without copying template source.
 - Historical upstream reference lineage (not vendored in `ocmm` and not routed locally):
   - Open Design (`https://github.com/nexu-io/open-design`, commit `6afe7eae156bfa29251a51fd0636649c257f7444`, Copyright 2026 Open Design contributors, Apache-2.0)

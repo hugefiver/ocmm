@@ -4,7 +4,7 @@ Load this reference only when independent implementation review is explicitly re
 
 ## Constructing Review Requests
 
-Provide the reviewer with the goal, acceptance criteria, current diff or committed range including new files, relevant verification evidence, and global constraints. Add focused context for a known concern without pre-judging the conclusion. Do not paste accumulated session history or require a fixed packet schema, receipt, or first-line verdict.
+Provide the reviewer with the goal, acceptance criteria, current diff or committed range including new files (with full commit messages such as `git log`, not only one-line subjects, for a committed range), relevant verification evidence, and global constraints. Add focused context for a known concern without pre-judging the conclusion. Do not paste accumulated session history or require a fixed packet schema, receipt, or first-line verdict.
 
 Reviewers inspect the actual change and evidence; they should not rerun expensive checks without a reason. Treat their findings according to technical merit. Re-request only the affected review for a newly identified or resolved blocker, a substantive correction, or relevant new evidence or constraints. An editorial prompt change, repeated concern, or unchanged uncertainty does not stale otherwise applicable review analysis.
 

@@ -135,7 +135,7 @@ For each worker result or direct-execution wave:
 - check shared interfaces and assumptions against other work;
 - report current constraints, unresolved risks, and intentionally unverified items.
 
-This is outcome verification, not a mandatory per-task review pass. When executing an approved plan, follow the plan's own verification cadence instead of duplicating per-task review loops, and retain an integrated whole-branch or whole-change final review before completion when risk or policy warrants it.
+This is outcome verification, not a mandatory per-task review pass. When executing an approved plan, follow the plan's own verification cadence instead of duplicating per-task review loops, run any closing verification sections placed after the last task in the plan (excluding plan-author handoff notes), and retain an integrated whole-branch or whole-change final review before completion when risk or policy warrants it.
 
 ## Conditional Review Guidance
 

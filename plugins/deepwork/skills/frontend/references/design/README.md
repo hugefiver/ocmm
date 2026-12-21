@@ -1,7 +1,7 @@
 
 # Frontend Design Router
 
-This directory (`references/design/`) holds the design workflow, `DESIGN.md` contract architecture, interaction mechanics, runtime URL extraction, React dev-tooling check, and a bundled brand reference example (`aside.md`). Read `_INDEX.md` to see the exact local files, load only the files that cover the current task, then execute under their guidance.
+This directory (`references/design/`) holds the design workflow, `DESIGN.md` contract architecture, optional Dribbble visual-craft research (`dribbble.md`), interaction mechanics, runtime URL extraction, React dev-tooling check, and a bundled brand reference example (`aside.md`). Read `_INDEX.md` to see the exact local files, load only the files that cover the current task, then execute under their guidance.
 
 ## Phase 0 — Design System Gate & Workflow (Brief → Build → Subtract → Verify)
 
@@ -27,7 +27,7 @@ Before touching UI code, ground the task in the core four-stage workflow:
 - **For greenfield product UI**:
   1. Read `design-system-architecture.md` — it defines the exact structure.
   2. Explore the project: product domain, user persona, intended atmosphere.
-  3. Start `DESIGN.md` with `## 0. Research Log`: record the target domain, aesthetic rationale, and any relevant local reference (`aside.md`, existing project surfaces, user-provided mockups, or runtime extraction from `clone-from-url.md`). If a source/tool is unavailable or irrelevant, record why; do not force network research.
+  3. Start `DESIGN.md` with `## 0. Research Log`: record the target domain, aesthetic rationale, and any relevant local or optional visual reference (`aside.md`, `dribbble.md` inspected shots, existing project surfaces, user-provided mockups, or runtime extraction from `clone-from-url.md`). If a source/tool is unavailable or irrelevant, record why; do not force network research.
   4. Write `DESIGN.md` at project root following the structure from the reference before implementing product screens.
 
 ### Primitive Showcase Gate (for greenfield product UI)
@@ -68,7 +68,7 @@ Run through this in order and stop at the first match. Do not skip — earlier r
 
 ### Step 3 — Greenfield UI or redesign without a project `DESIGN.md`?
 
-**Action:** Load `design-system-architecture.md` to establish `DESIGN.md` (for greenfield UI) or extract the project's implicit tokens (for localized edits on an existing codebase). Default internal tools, dashboards, reports, and charts to restrained, clear, content-first layouts.
+**Action:** Load `design-system-architecture.md` to establish `DESIGN.md` (for greenfield UI) or extract the project's implicit tokens (for localized edits on an existing codebase). Optionally load `dribbble.md` when visual craft calibration is helpful and isolated visual inspection is available. Default internal tools, dashboards, reports, and charts to restrained, clear, content-first layouts.
 
 ### Step 4 — Does the task involve meaningful interaction states or motion?
 
@@ -84,6 +84,7 @@ Run through this in order and stop at the first match. Do not skip — earlier r
 - **Don't load every reference "to be safe".** Pick only the files that cover the current task.
 - **Don't copy another brand's trademarks or assets verbatim.** Extract tokens and layout grammar and apply them to the project's own content.
 - **Don't shift layout on hover or focus.** Never mutate `padding`, `margin`, `border-width`, `font-weight`, `font-size`, or `letter-spacing` on `:hover` or `:focus`.
+- **Don't judge visual references from titles or tags alone.** Open and visually inspect rendered shots before borrowing hierarchy, spacing, or color principles.
 - **Don't suppress style differences with `as any` or `@ts-ignore` to make a borrowed component work.** That is type-safety slop. Adapt the component cleanly.
 
 ## Execution checklist after routing
@@ -106,7 +107,7 @@ Once references are loaded, before writing any UI code:
 
 | User asks for... | Load these |
 |---|---|
-| "Build a greenfield product UI or landing page" | `design-system-architecture.md` |
+| "Build a greenfield product UI or landing page" | `design-system-architecture.md` (+ optional `dribbble.md` for visual direction) |
 | "Aside-style product-app landing" | `aside.md` |
 | "Clone / extract tokens from `<url>`" | `clone-from-url.md` + `design-system-architecture.md` |
 | "Polish these interactions" / "add motion and states" | `interaction-skill.md` + `../visual-qa.md` |

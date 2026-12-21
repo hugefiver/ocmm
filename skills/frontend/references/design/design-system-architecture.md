@@ -26,7 +26,7 @@ For greenfield UI, record the design decision before writing product screens.
 
 - **Candidates considered**: 2-3 relevant aesthetic directions or local references (for example `aside.md`, existing product surfaces, or a runtime extraction via `clone-from-url.md`), with a short reason each fits or does not fit.
 - **Selection**: the chosen visual direction and design tokens, with rationale tied to the product and audience.
-- **Evidence (optional)**: a user-provided image, local mockup, or runtime extraction capture. If a tool/source is unavailable or not relevant, record the reason instead of forcing network research.
+- **Evidence (optional)**: visually inspected references via `dribbble.md` (queries, shots viewed, principles taken), a user-provided image, local mockup, or runtime extraction capture. If a tool/source is unavailable or not relevant, record the reason instead of forcing network research.
 
 ## 1. Atmosphere & Identity
 

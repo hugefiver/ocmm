@@ -33,12 +33,13 @@ When showing your own product in a landing page or other promotional graphic, us
 
 ## Ruleset 1 — design (`references/design/`)
 
-The bundled design reference library under `references/design/` contains six reference files cataloged in `_INDEX.md`:
+The bundled design reference library under `references/design/` contains seven reference files cataloged in `_INDEX.md`:
 
 | File | Read when |
 |---|---|
 | `README.md` | Entry workflow: Brief → Design System Check → Primitive Showcase Gate → Subtract → React Dev Tooling Gate → Visual QA. |
 | `design-system-architecture.md` | The project has no `DESIGN.md` (defines the 7-section structure to create first for greenfield UI), or you are extracting a design system from existing UI code. |
+| `dribbble.md` | Optional visual direction and craft research (search by product category + mood, visually inspect 3–5 shots, extract concrete hierarchy/whitespace/color/elevation principles into `DESIGN.md` while filtering out non-functional eye-candy). |
 | `interaction-skill.md` | The work includes meaningful hover/focus/press states, open/close transitions, spatial continuity, loading/success/error transitions, keyboard focus behavior, or reduced-motion behavior. |
 | `clone-from-url.md` | The user gives a live URL to extract runtime design tokens, states, and motion from a real browser. |
 | `react-dev-tooling-skill.md` | A React project uses or asks about `react-grab` / `react-scan` / `react-doctor`, or you need the dev-only gating pattern (`NODE_ENV === 'development'`). |
