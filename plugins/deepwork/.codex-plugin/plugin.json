@@ -1,6 +1,6 @@
 {
   "name": "deepwork",
-  "version": "0.6.44",
+  "version": "0.6.45",
   "description": "Codex adapter for deepwork workflows, Deepwork agents, skills, and MCP tool registrations.",
   "author": {
     "name": "Hugefiver"
