@@ -24,9 +24,9 @@ The file has nine sections, numbered 0 through 8. Every section is mandatory. Sk
 
 For greenfield UI, record the design decision before writing product screens.
 
-- **Candidates considered**: 2-3 relevant local Layer B/design references, with a short reason each fits or does not fit.
-- **Selection**: the chosen Layer A execution skill and Layer B/design reference, with rationale tied to the product and audience.
-- **Evidence (optional)**: a local `ui-ux-db` lookup, user-provided image, or local mockup. If a tool/source is unavailable or not relevant, record the reason instead of forcing network research.
+- **Candidates considered**: 2-3 relevant aesthetic directions or local references (for example `aside.md`, existing product surfaces, or a runtime extraction via `clone-from-url.md`), with a short reason each fits or does not fit.
+- **Selection**: the chosen visual direction and design tokens, with rationale tied to the product and audience.
+- **Evidence (optional)**: a user-provided image, local mockup, or runtime extraction capture. If a tool/source is unavailable or not relevant, record the reason instead of forcing network research.
 
 ## 1. Atmosphere & Identity
 

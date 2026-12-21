@@ -10,9 +10,11 @@ Reviewers inspect the actual change and evidence; they should not rerun expensiv
 
 ## When Review Is Useful
 
-Consider focused review for a high-risk implementation concern, uncertain complex fix, meaningful cross-module integration, security/data/protocol/compatibility/release risk, or explicit user request. Consider a whole-change review before merge or delivery when the size or risk benefits from independent scrutiny.
+Consider focused review for a high-risk implementation concern, uncertain complex fix, meaningful cross-module integration, security/data/protocol/compatibility/release risk, or explicit user request. When executing an approved plan, follow the plan's verification steps rather than repeating per-task reviews, and consider a whole-branch or whole-change review before merge or delivery when the size or risk benefits from independent scrutiny.
 
 Review is not unconditional. A proven low-risk result need not wait for an optional or redundant reviewer, and reviewer approval is not a substitute for evidence. When review is required by the user or a governing release/safety process, satisfy that requirement and resolve substantive blockers before completion.
+
+Treat removing or weakening an existing concurrency or ordering guard (lock, in-flight flag, epoch/generation check, retry deduplication, or serialization boundary) without concrete evidence that the ordering invariant still holds as a blocking defect.
 
 ## Handling Findings
 

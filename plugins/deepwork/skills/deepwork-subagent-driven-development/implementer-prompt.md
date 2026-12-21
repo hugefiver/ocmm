@@ -10,7 +10,7 @@ Task tool (general-purpose):
 
     Provide only the context needed for safe execution; these are prompts, not
     required fields or an exhaustive resource list:
-    - goal and acceptance criteria;
+    - overall plan goal, task/wave goal, and acceptance criteria;
     - relevant current state and context;
     - dependencies and interfaces;
     - material scope and ownership boundaries;

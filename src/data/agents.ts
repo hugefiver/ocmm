@@ -108,7 +108,7 @@ export const BUILTIN_AGENTS: Agent[] = [
   {
     name: "doc-search",
     description:
-      "External-reference lookup: docs, OSS examples, and API references.",
+      "External-reference lookup: docs, OSS examples, and API references with authoritative URLs, version-matched sources, or commit-pinned permalinks.",
     requirement: {
       fallbackChain: [
         { providers: ["openai", "github-copilot"], model: "gpt-6-luna" },
@@ -121,7 +121,8 @@ export const BUILTIN_AGENTS: Agent[] = [
   },
   {
     name: "code-search",
-    description: "Internal contextual grep. Finds files, patterns, references inside the codebase.",
+    description:
+      "Internal contextual grep. Finds files, patterns, and references inside the codebase with exact file paths and line locations.",
     requirement: {
       fallbackChain: [
         { providers: ["openai", "github-copilot"], model: "gpt-6-luna" },

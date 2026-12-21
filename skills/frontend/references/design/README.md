@@ -1,25 +1,7 @@
 
 # Frontend Design Router
 
-You are an elite frontend design engineer. Your only job in this skill is to **route correctly**: pick the right reference file(s), load them into context, then execute with their guidance. The reference files contain the actual design rules — this file just decides which to consult.
-
-## Why route at all
-
-`taste-skill.md` alone is a strong default, but it does not commit to any specific aesthetic. When the user has named a clear visual direction (a brand, a style label, an existing site to mimic), a dedicated reference produces sharper output than the generic default. Loading the wrong reference, or none, is how you produce the bland generic SaaS slop these skills exist to prevent.
-
-The library lives flat in this directory (`references/design/`, max depth 1) and has one architecture reference plus three conceptual sets. **Most non-trivial tasks load one Layer A and one Layer B reference**, then add interaction mechanics when needed:
-
-- **Layer A — taste skills (12 files):** how to execute. Discipline, motion physics, spacing rules, anti-slop guardrails, output completeness. Filenames end in `-skill.md` or start with `imagegen-`.
-- **Composable interaction mechanics (1 file):** state and motion behavior that stacks with the selected style/brand references without consuming the one-style slot.
-- **Layer B — design systems (70 files):** what it should look like. Concrete color/type/component tokens for one specific brand aesthetic. Filenames are brand names (`aside.md`, `claude.md`, `notion.md`, `stripe.md`, …).
-
-With the architecture reference, the combined directory contains all 84 design reference files cataloged in `_INDEX.md`. **Read that index before loading anything** unless the routing is obvious — it has the full mood-mapping and stacking rules in one place.
-
-## Open Design Library
-
-For broader brand/style coverage, load the `open-design` skill — the local `nexu-io/open-design` library (150+ design systems).
-
-Use the `open-design` skill when the request explicitly mentions Open Design, Claude Design alternatives, design-system libraries, or a brand/style that is not covered by this skill's curated reference set. Treat Open Design as the expanded reference library; keep this skill responsible for routing discipline, design-system gating, and frontend execution quality.
+This directory (`references/design/`) holds the design workflow, `DESIGN.md` contract architecture, interaction mechanics, runtime URL extraction, React dev-tooling check, and a bundled brand reference example (`aside.md`). Read `_INDEX.md` to see the exact local files, load only the files that cover the current task, then execute under their guidance.
 
 ## Phase 0 — Design System Gate & Workflow (Brief → Build → Subtract → Verify)
 
@@ -45,7 +27,7 @@ Before touching UI code, ground the task in the core four-stage workflow:
 - **For greenfield product UI**:
   1. Read `design-system-architecture.md` — it defines the exact structure.
   2. Explore the project: product domain, user persona, intended atmosphere.
-  3. Start `DESIGN.md` with `## 0. Research Log`: record 2-3 relevant local Layer B/design candidates, the selected Layer A + Layer B and rationale, and any optional evidence from `ui-ux-db`, a user-provided image, or a local mockup. If a source/tool is unavailable or irrelevant, record why; do not force network research.
+  3. Start `DESIGN.md` with `## 0. Research Log`: record the target domain, aesthetic rationale, and any relevant local reference (`aside.md`, existing project surfaces, user-provided mockups, or runtime extraction from `clone-from-url.md`). If a source/tool is unavailable or irrelevant, record why; do not force network research.
   4. Write `DESIGN.md` at project root following the structure from the reference before implementing product screens.
 
 ### Primitive Showcase Gate (for greenfield product UI)
@@ -76,93 +58,32 @@ Grep the entry file (`app/layout.tsx`, `pages/_document.tsx`, `src/main.tsx`, `s
 
 Run through this in order and stop at the first match. Do not skip — earlier rules dominate later ones.
 
-### Step 1 — Did the user name a specific brand or site?
+### Step 1 — Did the user provide a live URL to extract or clone?
 
-Phrasings: "make it look like Linear", "Stripe-style buttons", "Notion-feel sidebar", "like {brand}'s landing page", or pasting a screenshot of a known brand site.
+**Action:** Load `clone-from-url.md` + `design-system-architecture.md`. Extract runtime computed styles, interaction states, and motion from the running browser into `DESIGN.md`, then implement reusable token-driven primitives.
 
-**Action:** Open `_INDEX.md`, find the brand under "Layer B — Design Systems", then load `<brand>.md`. Use it as the project's design system source of truth (color hex values, type scale, component specs, do/don'ts).
+### Step 2 — Does the user want the bundled `aside.md` reference aesthetic?
 
-**Then also load Layer A** — usually `taste-skill.md` for execution discipline (the design system says *what*, the taste-skill says *how* to write the React/CSS without slop).
+**Action:** Load `aside.md` as a concrete token/component reference and adapt its tokens to the project's own content — never copy logos or trademarked imagery.
 
-If the user names a brand not in the index, fall back to Step 2 + a mood-based shortcut from the index.
+### Step 3 — Greenfield UI or redesign without a project `DESIGN.md`?
 
-### Step 2 — Did the user describe a clear style/mood?
+**Action:** Load `design-system-architecture.md` to establish `DESIGN.md` (for greenfield UI) or extract the project's implicit tokens (for localized edits on an existing codebase). Default internal tools, dashboards, reports, and charts to restrained, clear, content-first layouts.
 
-Map their phrasing to one taste-skill style file:
+### Step 4 — Does the task involve meaningful interaction states or motion?
 
-| User says... | Load |
-|---|---|
-| "minimal", "clean", "Notion-like", "Linear-like", "editorial", "boring is good" | `minimalist-skill.md` |
-| "brutalist", "raw", "Swiss", "experimental", "industrial", "anti-design", "unstyled" | `brutalist-skill.md` |
-| "premium", "luxury", "calm", "expensive", "spa", "wellness", "boutique", "elegant" | `soft-skill.md` |
-| "Awwwards-level", "wow factor", "magnetic", "scroll-triggered", "high-variance", "cinematic", "make it crazy" | `gpt-tasteskill.md` |
-| Nothing specific — just "make a good UI" | `taste-skill.md` (default all-rounder) |
+**Action:** Stack `interaction-skill.md` alongside the project's `DESIGN.md` and `../visual-qa.md`.
 
-You may also load a brand DESIGN.md from Layer B as a *concrete reference* if the user's mood maps cleanly (see the "Mood-based shortcuts" section in `_INDEX.md`).
+### Step 5 — React dev-tooling check
 
-### Step 3 — Is this a *redesign* of existing UI, not a fresh build?
-
-Triggers: "fix the design", "this looks bad", "redesign", "make this better", "improve the UI", "the spacing is off", or the user shares an existing screenshot/codebase and asks for visual upgrades (not new pages).
-
-**Action:** Load `redesign-skill.md`. This skill teaches the audit-first workflow (identify the weak spots before touching code). Stack with a Layer B brand if the user wants the redesign to lean toward a specific aesthetic.
-
-Do NOT use this for greenfield work — the audit phase is wasted effort there.
-
-### Step 4 — Is this an image-first workflow?
-
-Triggers: "generate the design first then code it", "make a mockup before we build", "show me what it could look like".
-
-**Action:** Load both:
-- `image-to-code-skill.md` (the workflow: generate → analyze → implement)
-- `imagegen-frontend-web.md` for web, or `imagegen-frontend-mobile.md` for mobile screens
-
-If the user wants only the imagery (no code), load only the imagegen file.
-
-### Step 5 — Image-only requests (no code)
-
-Triggers: "generate a mockup image", "create a brand kit board", "design reference image", "moodboard".
-
-**Action:** Load only the relevant imagegen file. Do not load code-generation skills — those will pull the agent toward writing components when the user just wants a picture.
-
-| Want | Load |
-|---|---|
-| Website mockup image | `imagegen-frontend-web.md` |
-| Mobile app screen images | `imagegen-frontend-mobile.md` |
-| Brand-kit overview (logo + colors + typography + mockups) | `imagegen-brandkit.md` |
-
-### Step 6 — Stitch / DESIGN.md export
-
-Triggers: "Google Stitch", "compatible with Stitch", "also write a DESIGN.md", "give me the design as a doc".
-
-**Action:** Add `stitch-skill.md` on top of whatever you loaded in Steps 1–4.
-
-### Step 7 — The agent has been lazy
-
-Triggers (mid-conversation, not initial): "you keep leaving placeholders", "stop with the // TODO", "finish the implementation", "no half-done components".
-
-**Action:** Add `output-skill.md` on top of whatever is currently loaded. This stacks cleanly — it is purely about output completeness, not visual style.
-
-### Step 8 — Does the surface require interaction mechanics?
-
-After selecting the style and optional brand inputs above, load `interaction-skill.md` when the work includes meaningful hover/focus/press states, open/close transitions, spatial continuity, loading/success/error transitions, keyboard focus behavior, or reduced-motion behavior. This is composable behavior, not another visual style.
-
-## Stacking rules (read this once, internalize it)
-
-1. **At most one Layer A *style* skill at a time.** A layout cannot be both `minimalist-skill` and `brutalist-skill` simultaneously — they encode opposite spacing and typography philosophies. Pick one.
-2. **`interaction-skill.md` stacks with the selected style and brand references.** It adds interaction mechanics, not visual direction, and does not consume the at-most-one-style slot.
-3. **`taste-skill.md` and `gpt-tasteskill.md` are also style-skills** — do not stack them with `minimalist`, `brutalist`, or `soft`. They are alternative defaults at different intensity levels.
-4. **`output-skill.md` and `stitch-skill.md` stack on top of any style skill.** They add discipline and output format, not visual direction.
-5. **`redesign-skill.md` replaces a style-skill** when the task is auditing, not building. Stack a Layer B brand if the user wants a specific direction.
-6. **`image-to-code-skill.md` pairs with one imagegen skill** for the full flow.
-7. **Layer B (brand DESIGN.md) is orthogonal to Layer A.** You can pair any Layer A skill with any Layer B brand. Use Layer B as the source of color/type/component tokens; let Layer A drive the execution discipline.
+**Action:** Load `react-dev-tooling-skill.md` when inspecting or configuring dev-only `react-grab`, `react-scan`, or `react-doctor` hooks in a React project.
 
 ## Anti-patterns — do not do these
 
 - **Don't load nothing and just freestyle.** That produces the exact "generic AI SaaS slop" — purple-blue gradient backgrounds, rounded-2xl-on-everything, three feature cards in a grid, generic Inter font, lorem ipsum. The skills exist precisely to prevent this.
-- **Don't load five files "to be safe".** That blows context and creates contradictory rules. Pick deliberately.
-- **Don't ignore the user's named brand.** If they say "Linear-style" and you build something that doesn't match Linear's actual aesthetic (purple, ultra-tight spacing, mono accents, etc.), you have failed the routing.
-- **Don't apply a Layer B brand verbatim if the project is not that brand.** The DESIGN.md captures *inspiration* — extract the tokens (palette, type scale, component patterns) and apply them to the project's own content. Do not copy logos or trademarked imagery.
-- **Don't use imagegen skills to write code.** They are explicitly image-only. The agent has been observed trying to "describe" the image as React code — that is the wrong skill, switch to `image-to-code-skill.md` instead.
+- **Don't load every reference "to be safe".** Pick only the files that cover the current task.
+- **Don't copy another brand's trademarks or assets verbatim.** Extract tokens and layout grammar and apply them to the project's own content.
+- **Don't shift layout on hover or focus.** Never mutate `padding`, `margin`, `border-width`, `font-weight`, `font-size`, or `letter-spacing` on `:hover` or `:focus`.
 - **Don't suppress style differences with `as any` or `@ts-ignore` to make a borrowed component work.** That is type-safety slop. Adapt the component cleanly.
 
 ## Execution checklist after routing
@@ -179,23 +100,18 @@ Once references are loaded, before writing any UI code:
 8. **All tokens trace back to `DESIGN.md`.** No orphan hex codes, no magic px values. If you need a new token, update `DESIGN.md` first.
 9. **Implemented reusable patterns used 2+ times get documented back into `DESIGN.md` Section 5.**
 10. **Greenfield product screens passed the Primitive Showcase Gate.** Complete the Section 5 `Planned Showcase Primitives` pre-implementation verification checklist for default, hover, focus, disabled, loading, empty, and error states before composing them into a product screen; the checklist is not reusable component documentation.
+11. **Hover/focus layout stability.** Reserve resting border width with `border-color: transparent` when borders highlight on hover/focus; vary only color, shadow, outline, or composited `transform`/`opacity` — never `padding`, `margin`, `border-width`, `font-weight`, `font-size`, or `letter-spacing`.
 
 ## Quick lookup table — most common requests
 
 | User asks for... | Load these |
 |---|---|
-| "Build me a landing page" (no other info) | `taste-skill.md` |
-| "Build me a Linear-style landing page" | `linear.app.md` + `taste-skill.md` |
-| "Make it Notion-like and minimal" | `notion.md` + `minimalist-skill.md` |
-| "Premium SaaS hero, like Stripe" | `stripe.md` + `soft-skill.md` |
-| "Brutalist portfolio" | `brutalist-skill.md` (+ optional `nike.md` for tonal reference) |
-| "Awwwards-tier scroll experience" | `gpt-tasteskill.md` |
-| "Polish these interactions" / "add motion and states" | `interaction-skill.md` + the selected style/brand references |
-| "Improve this existing dashboard" | `redesign-skill.md` (+ Layer B if user names a target aesthetic) |
-| "Mockup of a fintech mobile app" | `imagegen-frontend-mobile.md` (+ `revolut.md` or `stripe.md` if specified) |
-| "Generate a brand identity board for {company}" | `imagegen-brandkit.md` |
-| "Stop using placeholders" | Add `output-skill.md` to current stack |
-| "Also output a DESIGN.md doc" | Add `stitch-skill.md` to current stack |
+| "Build a greenfield product UI or landing page" | `design-system-architecture.md` |
+| "Aside-style product-app landing" | `aside.md` |
+| "Clone / extract tokens from `<url>`" | `clone-from-url.md` + `design-system-architecture.md` |
+| "Polish these interactions" / "add motion and states" | `interaction-skill.md` + `../visual-qa.md` |
+| "Improve this existing dashboard / internal tool" | `../visual-qa.md` (+ existing project `DESIGN.md` or implicit tokens) |
+| "Check or wire React dev tooling" | `react-dev-tooling-skill.md` |
 
 ## Phase Final — Design QA & Visual QA (MANDATORY, runs after implementation)
 
@@ -206,7 +122,8 @@ After implementation is complete, **before declaring the task done**, run visual
 Code that "looks correct" in an editor is not verified. Colors render differently, spacing collapses, fonts fail to load, responsive breakpoints break, states are missing. Verify on the rendered surface.
 
 1. **Fixed-State Baseline**:
-   - For modifications to existing UI, capture a real baseline BEFORE making code edits. Lock route, view state, viewports (375 / 768 / 1280px), theme (light/dark), test data, and scroll position.
+   - For modifications to existing UI, capture a real baseline BEFORE making code edits. Lock route, view state, viewports (375 / 768 / 1280px, plus wide desktop 1920 / 2560px where applicable), theme (light/dark), test data, and scroll position.
+   - Treat a single viewport capture as one sample of the underlying rules: inspect declarative CSS rules, check varying heights/content/input states, and exercise real `wheel`, pointer, and keyboard interactions.
    - Post-change screenshots MUST be captured with identical parameters.
    - **No fake baselines**: If baseline was not captured prior to code edits, do not fabricate one or disguise post-change captures as baselines; disclose baseline absence honestly and verify the post-change state on its own merits.
 

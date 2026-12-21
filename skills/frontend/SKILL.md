@@ -1,21 +1,20 @@
 ---
 name: frontend
-description: "MUST USE for ANY frontend, web UI, UX, or visual work — building, styling, or redesigning pages/components, React project setup, performance audits, design QA. Routes three rulesets: design (anti-slop taste router over 12 taste skills + 70 brand DESIGN.md refs — Apple, Stripe, Linear, Notion, Vercel, Claude, Nike, Aside — plus composable interaction mechanics and the React dev tooling gate: react-grab, react-scan, react-doctor), perfection (Lighthouse 100 in every category via real Playwright Chromium audits, NEVER the lighthouse CLI, never by weakening UX), ui-ux-db (searchable 50+ styles, 97 palettes, 57 font pairings, 99 UX guidelines). Triggers: frontend, UI, UX, design, redesign, styling, layout, animation, motion, interaction, interaction mechanics, state, reduced-motion, taste, premium, luxury, minimal, brutalist, Awwwards, anti-slop, polish, DESIGN.md, mockup, react setup, react-scan, react-doctor, lighthouse, performance, Core Web Vitals, LCP, CLS, INP, SEO, accessibility, a11y, WCAG, audit my site, make this faster, color palette, font pairing, looks generic, make it pretty, like X brand, clone site, clone from url."
+description: "MUST USE for ANY frontend, web UI, UX, or visual work — building, styling, or redesigning pages/components, React project setup, performance audits, design QA. Routes two rulesets plus Visual QA: design (DESIGN.md architecture, Brief -> Build -> Subtract -> Verify workflow, composable interaction mechanics, runtime URL extraction, React dev tooling checks, and bundled brand reference example), perfection (Lighthouse 100 in every category via real Playwright Chromium audits, NEVER the lighthouse CLI, never by weakening UX, plus state-and-flow verification), and visual-qa. Triggers: frontend, UI, UX, design, redesign, styling, layout, animation, motion, interaction, interaction mechanics, state, reduced-motion, taste, minimal, anti-slop, polish, DESIGN.md, react setup, react-scan, react-doctor, lighthouse, performance, Core Web Vitals, LCP, CLS, INP, SEO, accessibility, a11y, WCAG, audit my site, make this faster, clone site, clone from url."
 ---
 
 # Frontend
 
-This file is a router, not a rulebook. The rules live in three rulesets under `references/`; your first job is to load the smallest set of files that covers the request, state which you loaded in one sentence, then execute under their guidance. Loading nothing and freestyling produces the generic AI-slop output this skill exists to prevent; loading everything wastes context and creates contradictory instructions.
+This file is a router, not a rulebook. The rules live under `references/` across two rulesets (`design` and `perfection`) plus `visual-qa.md`; your first job is to load the smallest set of files that covers the request, state which you loaded in one sentence, then execute under their guidance. Loading nothing and freestyling produces generic AI-slop output; loading everything wastes context.
 
 ## Phase 0 — Route (before any UI work)
 
 | Request involves… | Read |
 |---|---|
-| ANY UI implementation, styling, redesign, mockup, or visual decision | `references/design/README.md` FIRST. Governs the Brief → Build → Subtract → Verify workflow: restrained defaults for internal tools/dashboards/reports/charts; small adjustments inspect touched tokens/components without forcing `DESIGN.md`; subtracts decorative clutter while strictly preserving required content; checks already-available React dev tooling without unauthorized installs; routes to taste/brand references. |
+| ANY UI implementation, styling, redesign, or visual decision | `references/design/README.md` FIRST. Governs the Brief → Build → Subtract → Verify workflow: restrained defaults for internal tools/dashboards/reports/charts; small adjustments inspect touched tokens/components without forcing `DESIGN.md`; subtracts decorative clutter while strictly preserving required content; checks already-available React dev tooling without unauthorized installs; routes to local design references. |
 | Writing or modifying frontend code, OR auditing performance / SEO / accessibility / quality | ALSO `references/perfection/README.md`. Lighthouse 100 in every category, measured on real Playwright Chromium (never the `lighthouse` CLI), achieved through architecture — never by dropping animations or hiding/deleting required content. |
 | Any state or flow change: loading, saving, requests, preconditions, saved/restored state, or a multi-step flow | ALSO `references/perfection/state-and-flow.md`. Write the state table before code; bind responses to their request and target, and define re-entry plus keep/clear behavior. |
 | Visual QA, before/after verification, screenshot audits, UI defect triage, or checking responsive breakpoints | `references/visual-qa.md`. Enforces fixed-state before/after comparison, defect vs. taste distinction, bounded progress, and distinguishing harness failures from product defects. |
-| Looking up a concrete style, color palette, font pairing, chart type, landing-page structure, or UX guideline — or generating a project design system from keywords | `references/ui-ux-db/README.md`. A searchable CSV database with a CLI; a lookup tool, not a posture. Load on demand; `design` stays the source of truth for taste and the `DESIGN.md` contract. |
 
 **For implementation work, design + perfection load together.** A page that hits Lighthouse 100 but looks like AI slop has failed; a page that looks beautiful but ships a 2 MB bundle has failed. Both win or neither does.
 
@@ -34,44 +33,16 @@ When showing your own product in a landing page or other promotional graphic, us
 
 ## Ruleset 1 — design (`references/design/`)
 
-The reference library has one architecture file, 12 taste skills (Layer A — *how to execute*), one composable interaction-mechanics reference, and 70 brand design systems (Layer B — *what it should look like*). Most non-trivial tasks load **one Layer A + one Layer B**; add the interaction reference when the surface needs it. `README.md` carries the full routing flow, stacking rules, anti-patterns, and the mandatory browser-based Design QA phase; `_INDEX.md` catalogs all 84 files with mood-to-brand mappings — read it whenever routing is not obvious from the tables below.
-
-### Layer 0 — architecture
+The bundled design reference library under `references/design/` contains six reference files cataloged in `_INDEX.md`:
 
 | File | Read when |
 |---|---|
-| `design-system-architecture.md` | The project has no `DESIGN.md` (defines the 7-section structure you must create first), or you are extracting a design system from existing UI code. |
-
-### Layer A — taste skills (pick AT MOST ONE style skill; they encode opposing philosophies)
-
-| File | Read when the user says… |
-|---|---|
-| `taste-skill.md` | Nothing style-specific — "make a good UI". The default all-rounder. |
-| `gpt-tasteskill.md` | "Awwwards-tier", "wow factor", "cinematic", "scroll-triggered", or `taste-skill` results felt too safe. |
-| `minimalist-skill.md` | "minimal", "clean", "Notion-like", "Linear-like", "editorial". |
-| `brutalist-skill.md` | "brutalist", "raw", "Swiss", "experimental", "anti-design". |
-| `soft-skill.md` | "premium", "luxury", "calm", "expensive", "spa", "boutique", "elegant". |
-| `redesign-skill.md` | Improving EXISTING UI — "this looks bad", "fix the design". Audit-first workflow; never use on greenfield. |
-| `image-to-code-skill.md` | "Generate the design first, then code it." Pair with one imagegen file below. |
-| `output-skill.md` | Stacks on any style skill when output is incomplete — placeholders, `// TODO`, half-done components. |
-| `stitch-skill.md` | Stacks on any style skill for Google Stitch compatibility or a `DESIGN.md` doc export. |
-| `imagegen-frontend-web.md` / `imagegen-frontend-mobile.md` / `imagegen-brandkit.md` | Image-only output (mockup, app-screen concepts, brand board). These NEVER write code — switch to `image-to-code-skill.md` if code is wanted. |
-
-### Composable interaction mechanics (stacks; not a style choice)
-
-| File | Read when |
-|---|---|
-| `interaction-skill.md` | The work includes meaningful interaction states, open/close transitions, spatial continuity, loading/success/error transitions, keyboard focus behavior, or reduced-motion behavior. Stack it with the selected style/brand references; it does not consume the one-style slot. |
-
-### Layer B — brand design systems (orthogonal to Layer A; stack freely)
-
-When the user names a brand or site — "Linear-style", "like Stripe's landing", "Aside-style" — load `references/design/<brand>.md` as the token source of truth (palette, type scale, components, do/don'ts). Coverage includes `apple` `stripe` `linear.app` `notion` `vercel` `claude` `figma` `airbnb` `nike` `tesla` `spotify` `raycast` `revolut` `aside` and ~56 more; the full list with mood shortcuts is in `_INDEX.md`. Extract the tokens and apply them to the project's own content — never copy logos or trademarked imagery. If the named brand is missing, fall back to a Layer A mood match or the `open-design` skill. When the user gives a live URL to clone, load `references/design/clone-from-url.md` for the runtime extraction workflow.
-
-### React dev tooling
-
-| File | Read when |
-|---|---|
-| `react-dev-tooling-skill.md` | A React project lacks react-grab / react-scan / react-doctor, or you need per-framework install snippets and the dev-only gating pattern (`NODE_ENV === 'development'`). |
+| `README.md` | Entry workflow: Brief → Design System Check → Primitive Showcase Gate → Subtract → React Dev Tooling Gate → Visual QA. |
+| `design-system-architecture.md` | The project has no `DESIGN.md` (defines the 7-section structure to create first for greenfield UI), or you are extracting a design system from existing UI code. |
+| `interaction-skill.md` | The work includes meaningful hover/focus/press states, open/close transitions, spatial continuity, loading/success/error transitions, keyboard focus behavior, or reduced-motion behavior. |
+| `clone-from-url.md` | The user gives a live URL to extract runtime design tokens, states, and motion from a real browser. |
+| `react-dev-tooling-skill.md` | A React project uses or asks about `react-grab` / `react-scan` / `react-doctor`, or you need the dev-only gating pattern (`NODE_ENV === 'development'`). |
+| `aside.md` | Concrete bundled brand `DESIGN.md` reference example (bright product-app marketing, custom display type, soft squircle controls). For other aesthetics or brands, define project tokens directly in `DESIGN.md` per `design-system-architecture.md` or extract runtime tokens via `clone-from-url.md`. |
 
 ## Ruleset 2 — perfection (`references/perfection/`)
 
@@ -79,38 +50,22 @@ When the user names a brand or site — "Linear-style", "like Stripe's landing",
 |---|---|
 | `README.md` | Any frontend code is written or audited. Carries the seven tenets: real-browser audits only, 100-in-every-category floor, fix-at-the-architecture, never weaken UX for points, design-system compliance checks, and the response format for audit reports. |
 | `react-perf-tooling.md` | Before ANY React audit. The Playwright + `playwright-lighthouse` + `react-scan/lite` injection recipe, per-route render budgets, and the React-specific root-cause checklist. Lighthouse 100 with 30+ unnecessary renders is NOT done. |
+| `state-and-flow.md` | Any loading, saving, request lifecycle, precondition, saved/restored state, or multi-step flow change. |
 
 The retained `scripts/perfection/lighthouse-audit.py` is a legacy helper and **must not be used as a browser verification entry point**: it does not satisfy the run-owned endpoint contract and may install missing dependencies. Use the canonical TypeScript example in `references/perfection/README.md`; if its existing dependencies are unavailable, report the browser-verification limitation without installing anything. Run mobile AND desktop presets, 3–5 runs, take the median, and diagnose from the JSON report.
-
-## Ruleset 3 — ui-ux-db (`references/ui-ux-db/`)
-
-`README.md` documents the search CLI and the master-plus-overrides persistence pattern. The CLI (run from the ruleset directory so it finds `data/`):
-
-```bash
-python3 $SKILL_DIR/references/ui-ux-db/scripts/search.py "<query>" --design-system -p "Project"   # full design-system generation
-python3 $SKILL_DIR/references/ui-ux-db/scripts/search.py "<query>" --domain <domain>             # targeted lookup
-python3 $SKILL_DIR/references/ui-ux-db/scripts/search.py "<query>" --stack <stack>               # stack best practices
-```
-
-Domains: `product` `style` `typography` `color` `landing` `chart` `ux` `react` `web` `prompt`. Stacks: `html-tailwind` (default) `react` `nextjs` `vue` `svelte` `astro` `swiftui` `react-native` `flutter` `shadcn` `jetpack-compose`.
 
 ## Quick routes — most common requests
 
 | Request | Load |
 |---|---|
-| "Build a landing page" (no direction given) | `design/README.md` + `design/taste-skill.md` + `perfection/README.md` |
-| "Linear-style landing page" | `design/README.md` + `design/linear.app.md` + `design/taste-skill.md` + `perfection/README.md` |
-| "Premium SaaS hero like Stripe" | `design/README.md` + `design/stripe.md` + `design/soft-skill.md` + `perfection/README.md` |
-| "Aside-style agent-browser landing" | `design/README.md` + `design/aside.md` + `design/taste-skill.md` + `perfection/README.md` |
+| "Build a greenfield UI or landing page" | `design/README.md` + `design/design-system-architecture.md` + `perfection/README.md` |
+| "Aside-style product-app landing" | `design/README.md` + `design/aside.md` + `perfection/README.md` |
 | "Clone this site" / "rebuild `<url>`" | `design/README.md` + `design/clone-from-url.md` + `perfection/README.md` |
-| "Improve this existing dashboard" | `design/README.md` + `design/redesign-skill.md` + `references/visual-qa.md` + `perfection/README.md` |
-| "Internal tool" / "dashboard" / "report layout" | `design/README.md` (brief + restrained default) + `design/minimalist-skill.md` + `references/visual-qa.md` |
+| "Improve this existing UI / internal tool / dashboard / report layout" | `design/README.md` (brief + restrained default) + `references/visual-qa.md` + `perfection/README.md` |
 | "Visual QA this page" / "check before and after" | `references/visual-qa.md` |
-| "Polish these interactions" / "add motion and states" | `design/README.md` + `design/interaction-skill.md` + the selected style/brand reference + `perfection/README.md` |
+| "Polish these interactions" / "add motion and states" | `design/README.md` + `design/interaction-skill.md` + `references/visual-qa.md` + `perfection/README.md` |
 | "Add or fix loading, saving, or restored state" / "build a multi-step flow" | `design/README.md` + `perfection/state-and-flow.md` + `references/visual-qa.md` + `perfection/README.md` |
 | "Audit my site" / "make this page faster" | `perfection/README.md` (+ `perfection/react-perf-tooling.md` if React) |
-| "Mockup image of a fintech app" — no code | `design/imagegen-frontend-mobile.md` (+ a Layer B brand if named) |
-| "What palette/fonts fit a wellness brand?" | `ui-ux-db/README.md` → search CLI |
 | "Set up this React project" | `design/README.md` + `design/react-dev-tooling-skill.md` |
 
 ## Shared axioms (all rulesets agree — apply always)
@@ -121,7 +76,8 @@ Domains: `product` `style` `typography` `color` `landing` `chart` `ux` `react` `
   - For small adjustments, inspect touched tokens or adjacent styled components directly without forcing `DESIGN.md` or full-page redesigns.
   - Subtraction removes decorative excess; NEVER delete, omit, or merge required content (fields, inputs, columns, copy) to fit a layout or buy points.
 - **Visual QA uses fixed-state before/after**:
-  - Lock route, view state, viewport (375 / 768 / 1280px), theme, test data, and scroll position before editing.
+  - Lock route, view state, viewport (375 / 768 / 1280px, plus wide desktop 1920 / 2560px where layout can stretch), theme, test data, and scroll position before editing.
+  - Treat a single viewport capture as one sample of the underlying rules: inspect declarative CSS rules, test varying heights, content lengths, and input states, and exercise real `wheel`, pointer, and keyboard interactions.
   - Never fake or back-date a baseline if pre-change capture was missed; disclose baseline absence honestly.
   - Distinguish objective defects from subjective taste; prioritize defect resolution over aesthetic churning.
   - Distinguish test harness failures from product defects; disclose limitations honestly.
@@ -134,14 +90,14 @@ Domains: `product` `style` `typography` `color` `landing` `chart` `ux` `react` `
 - **Never weaken UX to buy points.** No dropping animations, hiding content, or simplifying interactions for a score or a deadline.
 - **No emojis as icons.** SVG icon sets only (Lucide, Heroicons, Radix, Phosphor).
 - **GPU-composited animation only** — `transform`, `opacity`, `filter`; never animate layout properties.
+- **Hover/focus layout stability** — Never change `padding`, `margin`, `border-width`, `font-weight`, `font-size`, or `letter-spacing` on hover or focus; reserve resting border width with `border-color: transparent` and vary only color, shadow, outline, or composited `transform`/`opacity`.
 
 ## When to load something else instead
 
-| Situation | Load |
+| Situation | Approach |
 |---|---|
-| Brand/style not among the 70 in `references/design/`, or the user says "Open Design" | `open-design` skill — the local nexu-io/open-design library (137+ design skills, 150+ design systems) |
-| Driving a browser for the Design QA phase | `agent-browser` skill |
-| Pure TypeScript/logic work with zero visual surface | `programming` skill alone — this skill adds nothing there |
+| Driving a browser for Visual QA or runtime token extraction | Use pre-installed Playwright CLI or existing project Playwright scripts in a run-owned isolated temporary browser context (never install browser binaries autonomously). |
+| Pure TypeScript/backend/CLI logic with zero visual surface | Use the standard engineering workflow directly — this skill adds nothing there. |
 
 ## Activation
 

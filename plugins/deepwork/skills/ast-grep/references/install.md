@@ -105,7 +105,7 @@ sudo chmod +x /usr/local/bin/sg
 sg --version
 ```
 
-The skill's `install.sh` does steps 1-3 automatically and drops the binary in `<skill_root>/bin/sg` so you can use it without sudo.
+The skill's `install.sh` and `install.ps1` do steps 1-3 automatically and cache the binary in the user cache directory (`${XDG_CACHE_HOME:-$HOME/.cache}/ocmm-ast-grep/bin/sg` on POSIX, `%LOCALAPPDATA%\ocmm-ast-grep\bin\sg.exe` on Windows, overridable via `OCMM_AST_GREP_BIN_DIR`) so you can use it without sudo or modifying the skill directory.
 
 ---
 
@@ -163,4 +163,4 @@ See `references/cli.md` for `ast-grep lsp` flags.
 | scoop | `scoop uninstall ast-grep` |
 | winget | `winget uninstall --id ast-grep.ast-grep` |
 | choco | `choco uninstall ast-grep` |
-| GitHub binary | `rm <skill_root>/bin/sg` |
+| GitHub binary | `rm "${OCMM_AST_GREP_BIN_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/ocmm-ast-grep/bin}/sg"` (POSIX) or remove `%LOCALAPPDATA%\ocmm-ast-grep\bin\sg.exe` (Windows) |

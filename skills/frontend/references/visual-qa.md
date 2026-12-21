@@ -16,6 +16,7 @@ Before modifying existing UI, establish a verifiable before/after comparison by 
    - **Mobile**: `375px` width (e.g. 375×667 or 375×812)
    - **Tablet**: `768px` width (e.g. 768×1024)
    - **Desktop**: `1280px` width (e.g. 1280×800)
+   - **Wide desktop (when layout can stretch or center-band)**: `1920px` and `2560px` widths to verify max-width containers, column line lengths, and background framing.
 4. **Theme**: Explicit light or dark theme setting.
 5. **Test Data / Fixtures**: Stable, deterministic mock data. Avoid changing timestamps, random IDs, or volatile external network responses that create false diffs.
 6. **Scroll Position**: Top of page (`scrollTop = 0`), or precisely scrolled to the component under inspection.
@@ -23,6 +24,14 @@ Before modifying existing UI, establish a verifiable before/after comparison by 
 ### Narrow containers and localized copy
 
 Test the affected component at the narrowest width it actually reaches in a supported layout. Measure the rendered component in context: a sidebar, dialog, or grid column can be narrower than the mobile viewport. Use realistic long labels, values, or messages in the target language in that same narrow layout. Check for clipping, unintended overflow or wrapping, and actions or content that become inaccessible. For before/after captures, keep the layout settings, locale, and test copy fixed. Record both measured widths if the change affects them.
+
+### Single-viewport samples, declarative rules, and dynamic stress
+
+Treat any single viewport screenshot as one sample of the underlying layout rules, not proof that the rules generalize:
+
+- Inspect the declarative CSS rules (container constraints, flex/grid tracks, media/container queries, sticky/overflow rules) alongside computed styles so hidden breakage at intermediate sizes is caught.
+- Vary viewport height (short and tall windows), content length (empty, short, and long labels/lists), and live input states (typed text, validation errors, open menus/drawers) in addition to width breakpoints.
+- Verify scroll and interactive surfaces with real `wheel`, pointer, and keyboard events rather than relying solely on programmatic `scrollTo` or synthetic class toggles.
 
 ### Baseline Discipline
 
@@ -47,6 +56,7 @@ A defect is a verifiable departure from requirements, accessibility standards, o
 - **Clipping & overflow**: Cut-off typography, truncated data labels without tooltips, unintended horizontal scroll on mobile viewports.
 - **Contrast & accessibility failures**: Contrast ratios falling below WCAG AA minimums (4.5:1 for body copy, 3:1 for large text).
 - **Broken interaction states**: Missing or unstyled focus rings, unresponsive hover states, disabled states that appear clickable, or broken transitions.
+- **Hover/focus layout shift**: Controls or neighbors jumping on hover or focus because `padding`, `margin`, `border-width`, `font-weight`, `font-size`, or `letter-spacing` changed instead of reserving resting `border-color: transparent` and varying only color, shadow, outline, or composited `transform`/`opacity`.
 - **Missing required content**: Omitted form inputs, deleted table columns, lost action buttons, or abridged copy.
 - **Design token violations**: Arbitrary undeclared hex codes or rogue spacing when design tokens exist.
 
@@ -95,7 +105,7 @@ Visual QA must strictly adhere to environment safety boundaries:
 - **NO User State Reuse**: Never copy, import, or synchronize user browser profiles, cookies, extensions, local storage, or session credentials.
 - **Authentication Walls**: If a UI surface requires authentication to render, disclose authentication as an explicit verification limitation; do not bypass or authenticate.
 - **NO Autonomous Software Installation**: Never run `npm install`, `npx playwright install`, or download browser binaries without explicit user authorization. If required browser tooling is unavailable, report the limitation.
-- **Real Local Capabilities Only**: Use real, available tools (such as the `agent-browser` skill or pre-installed project Playwright scripts). Do not invoke fictional tools or attach to unapproved browser runners.
+- **Real Local Capabilities Only**: Use real, available tools (such as pre-installed Playwright CLI or existing project Playwright scripts). Do not invoke fictional tools or attach to unapproved browser runners.
 
 ---
 

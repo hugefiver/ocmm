@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
@@ -222,6 +222,68 @@ test("OpenCode storage fixtures preserve parent-child linkage without invoking o
     assert.equal(jsonMap(children[0]).id, "ses_child")
     assert.equal(jsonMap(children[0]).parent_id, "ses_main")
     assert.equal(jsonMap(children[0]).agent, "explore")
+  } finally {
+    cleanupSandbox(sandbox)
+  }
+})
+
+test("Senpi .omo home discovery, intermediate user_message search, and bytecode suppression", () => {
+  const sandbox = mkdtempSync(join(tmpdir(), "ocmm-agent-sessions-omo-"))
+  const scriptsPycache = join(SOURCE_SKILL_ROOT, "scripts", "__pycache__")
+  const pkgPycache = join(SOURCE_SKILL_ROOT, "scripts", "agent_sessions", "__pycache__")
+  try {
+    rmSync(scriptsPycache, { recursive: true, force: true })
+    rmSync(pkgPycache, { recursive: true, force: true })
+
+    const fakeHome = join(sandbox, "home")
+    const transcript = join(fakeHome, ".omo", "agent", "sessions", "proj-a", "2026-06-11T10-00-00Z_omo-mid-1.jsonl")
+    writeJsonl(transcript, [
+      { type: "session", id: "omo-mid-1", timestamp: "2026-06-11T10:00:00Z", cwd: "C:/fixture/omo" },
+      { type: "message", timestamp: "2026-06-11T10:00:01Z", message: { role: "user", content: "initial bootstrap prompt" } },
+      { type: "message", timestamp: "2026-06-11T10:00:02Z", message: { role: "user", content: "investigate unique-middle-needle race guard" } },
+      { type: "message", timestamp: "2026-06-11T10:00:03Z", message: { role: "user", content: "final wrap-up check" } },
+    ])
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: fakeHome,
+      USERPROFILE: fakeHome,
+      XDG_DATA_HOME: join(fakeHome, "xdg-data"),
+    }
+    delete env.HOMEDRIVE
+    delete env.HOMEPATH
+
+    // Run WITHOUT -B to verify sys.dont_write_bytecode = True suppresses __pycache__.
+    const listedProc = spawnSync(PYTHON, [FINDER, "list", "--platform", "senpi"], {
+      cwd: SOURCE_SKILL_ROOT,
+      env,
+      encoding: "utf8",
+      windowsHide: true,
+    })
+    assert.equal(listedProc.status, 0, listedProc.stderr)
+    const listed = rows(parsePayload(listedProc.stdout))
+    assert.deepEqual(listed.map((item) => item.id), ["omo-mid-1"])
+    assert.equal(listed[0]?.platform, "senpi")
+    assert.equal(listed[0]?.path, transcript)
+    assert.equal(listed[0]?.detail_hint, "python3 -B scripts/find-agent-sessions.py read omo-mid-1 --platform senpi")
+
+    const searchedProc = spawnSync(PYTHON, [FINDER, "search", "unique-middle-needle", "--platform", "senpi"], {
+      cwd: SOURCE_SKILL_ROOT,
+      env,
+      encoding: "utf8",
+      windowsHide: true,
+    })
+    assert.equal(searchedProc.status, 0, searchedProc.stderr)
+    const matched = rows(parsePayload(searchedProc.stdout))
+    assert.deepEqual(matched.map((item) => item.id), ["omo-mid-1"])
+    const reasons = rows(matched[0]!, "match_reasons")
+    assert.ok(
+      reasons.some((reason) => reason.field === "user_message" && String(reason.snippet).includes("unique-middle-needle")),
+      `expected intermediate user_message match_reason, got: ${JSON.stringify(reasons)}`,
+    )
+
+    assert.equal(existsSync(scriptsPycache), false, "scripts/__pycache__ should not be created")
+    assert.equal(existsSync(pkgPycache), false, "scripts/agent_sessions/__pycache__ should not be created")
   } finally {
     cleanupSandbox(sandbox)
   }

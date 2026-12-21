@@ -42,7 +42,7 @@ The plan is guidance, not an immutable script. A worker may use a minimal eviden
 
 Explain only what the worker needs to act safely toward the outcome; these are useful prompts, not required fields or an exhaustive inventory:
 
-- the task/wave goal and ideal end state;
+- the overall plan goal alongside the task/wave goal and ideal end state;
 - acceptance criteria and useful evidence;
 - relevant current state, dependencies, and interfaces;
 - material scope and ownership boundaries;
@@ -135,7 +135,7 @@ For each worker result or direct-execution wave:
 - check shared interfaces and assumptions against other work;
 - report current constraints, unresolved risks, and intentionally unverified items.
 
-This is outcome verification, not a mandatory full reviewer pass after each task or wave.
+This is outcome verification, not a mandatory per-task review pass. When executing an approved plan, follow the plan's own verification cadence instead of duplicating per-task review loops, and retain an integrated whole-branch or whole-change final review before completion when risk or policy warrants it.
 
 ## Conditional Review Guidance
 

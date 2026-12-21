@@ -19,7 +19,7 @@ Consider review when one or more applies:
 - The user or a governing project/release process requires review.
 - A focused concern would benefit from a second model perspective.
 
-A small, low-risk result with sufficient current evidence does not require review merely as ceremony. Reviewer approval is not unconditional, and an optional or redundant reviewer does not become a completion gate.
+When executing an approved plan, follow the plan's verification steps instead of repeating redundant per-task review passes, and retain a final whole-branch or whole-change review when risk or policy warrants it. A small, low-risk result with sufficient current evidence does not require review merely as ceremony. Reviewer approval is not unconditional, and an optional or redundant reviewer does not become a completion gate.
 
 ## Construct the Review Request
 
@@ -34,7 +34,7 @@ Provide the reviewer, in whatever order is clearest:
 
 Use the actual current diff or range rather than a prose-only summary. If output is large or sensitive, provide a safe reviewable artifact or focused slices plus a complete file manifest, without omitting changes material to the criteria.
 
-Do not require a fixed packet schema, first-line verdict, receipt, or transcript. Do not paste accumulated conversation history. Do not tell the reviewer what conclusion to reach or add open-ended directions unrelated to the change.
+Do not require a fixed packet schema, first-line verdict, receipt, or transcript. Do not paste accumulated conversation history. Do not steer or pre-judge the reviewer's conclusion or add open-ended directions unrelated to the change.
 
 The reviewer evaluates supplied evidence by material relevance and requests missing or affected coverage, not blanket reruns for unrelated code, dependency, or environment changes. The orchestrator coordinates consolidated global/heavy checks; reviewers do not duplicate them or dispatch other reviewers, workers, or evidence-gathering subagents. Required safety, release, pre-commit, and user checks remain binding.
 
@@ -60,7 +60,7 @@ Review against final valid requirements and committed contracts, not uncommitted
 
 Review supported input classes and failure conditions implied by established interfaces, existing behavior, and ordinary valid use, including important cases the requirements do not enumerate. Specification silence is not permission to break an otherwise supported input, but it also does not authorize a new feature or expanded scope. When an important behavior cannot be judged, report the behavior, why judgment is unavailable, and the evidence or product decision needed. Do not silently drop it or require a fixed heading, quota, or list of declined items.
 
-For a diff that writes business state, ask reviewers to trace the transaction and lock scopes. Check for short transactions, no database, table, or row locks across slow processing or external waits, and no extra database read or heavy content-integrity scan before writing back confirmed state. Findings about a change to internal, external, or database state need evidence. A real external constraint or concurrent-write contract needs only the narrowest atomic operation that satisfies it.
+For a diff that writes business state, ask reviewers to trace the transaction and lock scopes. Check for short transactions, no database, table, or row locks across slow processing or external waits, and no extra database read or heavy content-integrity scan before writing back confirmed state. Findings about a change to internal, external, or database state need evidence. A real external constraint or concurrent-write contract needs only the narrowest atomic operation that satisfies it. Removing or weakening an existing concurrency or ordering guard (lock, in-flight flag, epoch/generation check, retry deduplication, or serialization boundary) without concrete evidence that the ordering invariant still holds is a blocking defect.
 
 ## Interpret the Result
 

@@ -52,6 +52,7 @@ Choose and revise the path based on actual uncertainty, coordination, and risk. 
 - **Direct/bounded:** The goal, affected flow, constraints, and acceptance are materially clear. Read enough local context to match patterns, state any consequential assumption, and proceed without a separate design approval.
 - **Spike:** Feasibility or missing facts determine the path. Use the cheapest valid investigation and return a recommendation; exploratory code is throwaway unless the user authorizes implementation.
 - **Architectural:** Boundaries, interfaces, dependencies, or consequential trade-offs remain unresolved. Explore enough to make those decisions explicit, then present the useful design or choices before implementation when user input is materially required.
+- **Small change / single-file utility fast path:** When a small, low-risk change can be shown in full inside one message without a design document or implementation plan, present the concrete change directly for confirmation. For a clear standalone single-file script or utility with obvious defaults, implement using those defaults and state the default choices rather than running multi-turn Q&A.
 
 Do not default upward merely because work is multi-file, creative, or unfamiliar. Do not default downward when concrete security, data-loss, compatibility, protocol/API, migration, release, or irreversible-operation risks require additional care.
 
@@ -69,7 +70,7 @@ Inspect only enough additional project context to resolve material questions:
 - plausible failure, rollback, compatibility, security, data, and operational risks;
 - independent work that can form separate waves.
 
-Use a clarifier or ask the user only when missing information would change the deliverable, create material rework, or cross an escalation boundary. Ask the smallest useful question in the clearest form and explain what its answer would change. If project evidence or a prior answer resolves it, do not ask it. There is no required question count, option count, or multiple-choice format.
+Use a clarifier or ask the user only when missing information would change the deliverable, create material rework, or cross an escalation boundary. Skip obvious questions whose answers are implied by context: state your current understanding so the user can correct it if needed. When material questions remain during an autonomously triggered design pass, present those questions alongside a proposed design rather than holding the proposal for another round. Ask the smallest useful question in the clearest form and explain what its answer would change. If project evidence or a prior answer resolves it, do not ask it. There is no required question count, option count, or multiple-choice format.
 
 ## Explore Approaches When They Matter
 

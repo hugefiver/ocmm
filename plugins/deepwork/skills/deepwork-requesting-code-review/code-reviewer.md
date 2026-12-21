@@ -26,6 +26,11 @@ Task tool (general-purpose):
     security, performance, data, compatibility, protocol/API, migration, release,
     or irreversible-operation risks.
 
+    Treat removing or weakening an existing concurrency or ordering guard (lock,
+    in-flight flag, epoch/generation check, retry deduplication, or serialization
+    boundary) without concrete evidence that the ordering invariant still holds as
+    a blocking defect.
+
     Consider supported input classes and failure conditions implied by established
     interfaces, existing behavior, and ordinary valid use, including important cases
     the requirements do not enumerate. Specification silence does not make an

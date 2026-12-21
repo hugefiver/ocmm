@@ -47,7 +47,7 @@ Use the structure that best explains the work. A useful plan normally makes thes
 
 Describe the concise final requirements, design, and behavior. Update intermediate text directly; don't retain development history, rejected alternatives, or decision counterexamples.
 
-A plan records decisions an unfamiliar executor cannot safely infer. When needed to prevent a materially different implementation, pin the exact file path, public or cross-task name and signature, value fixed by the requirements, and test assertion that demonstrates the behavior. Leave ordinary body implementation to the executor when those decisions and local patterns determine it. Include a body or algorithm only when the requirements fix exact copy or the non-obvious algorithm itself; a plan that transcribes otherwise determined implementation obscures the decisions it is meant to preserve.
+A plan records decisions an unfamiliar executor cannot safely infer. When needed to prevent a materially different implementation, pin the exact file path (by path and symbol/signature rather than brittle line numbers that go stale as files change), public or cross-task name and signature, value fixed by the requirements, and test assertion that demonstrates the behavior. Leave ordinary body implementation to the executor when those decisions and local patterns determine it. Include a body or algorithm only when the requirements fix exact copy or the non-obvious algorithm itself; a plan that transcribes otherwise determined implementation obscures the decisions it is meant to preserve.
 
 Consider valid input classes and failure conditions implied by the approved interfaces, established behavior, and ordinary supported use even when the requirements do not enumerate each one. Assign meaningful regression evidence to the task that owns the behavior. If an important condition cannot yet be exercised or judged, identify the condition, why it matters, and the missing evidence or decision as review focus. Do not invent new features from specification silence, require a fixed section or count, or turn every hypothetical edge case into scope.
 
@@ -80,7 +80,7 @@ Deep workers and implementers may choose a minimal evidence-based equivalent whe
 
 They escalate instead of choosing when the decision changes scope or acceptance, weakens safety or data guarantees, changes a public API/protocol, expands permissions, introduces an irreversible action, or would otherwise be a pure guess.
 
-Executor recommendations are hints, not dispatch commands. The orchestrator selects a currently callable profile based on actual complexity and policy. Direct execution describes who performs implementation after applicable planning; it is not a way to skip the complex product-implementation planner/critic sequence.
+Do not hard-code a subagent execution recommendation in the plan header; leave execution mode (direct execution vs. subagent delegation) to the execution handoff based on actual complexity and policy. Executor recommendations are hints, not dispatch commands. The orchestrator selects a currently callable profile based on actual complexity and policy. Direct execution describes who performs implementation after applicable planning; it is not a way to skip the complex product-implementation planner/critic sequence.
 
 ## Git Boundaries
 

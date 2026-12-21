@@ -44,13 +44,13 @@ SOFTWARE.
 ## 2. obra/superpowers Skills (MIT)
 
 Applies to local forks under:
-- `skills/v1/brainstorming/` (v7.0.1 baseline)
-- `skills/v1/writing-plans/` (v7.0.1 baseline)
-- `skills/v1/subagent-driven-development/` (v7.0.1 baseline)
-- `skills/v1/requesting-code-review/` (v7.0.1 baseline)
+- `skills/v1/brainstorming/` (v7.1.0 baseline)
+- `skills/v1/writing-plans/` (v7.1.0 baseline)
+- `skills/v1/subagent-driven-development/` (v7.1.0 baseline)
+- `skills/v1/requesting-code-review/` (v7.1.0 baseline)
 - `skills/v1/receiving-code-review/` (v6.2.0 baseline)
 - `skills/v1/dispatching-parallel-agents/` (v6.2.0 baseline)
-- `skills/using-git-worktrees/` (v6.1.1+ baseline)
+- `skills/using-git-worktrees/` (v7.1.0 baseline)
 - Packaged Codex equivalents under `plugins/deepwork/skills/`
 
 Source: https://github.com/obra/superpowers
@@ -85,7 +85,7 @@ SOFTWARE.
 
 Applies to `skills/ast-grep/` and its packaged Codex copy under `plugins/deepwork/skills/ast-grep/`.
 
-- Source: https://github.com/code-yeongyu/ast-grep-skill @ `3148c69` (fallback binary pin synced to `ast-grep` `0.45.0`)
+- Source: https://github.com/code-yeongyu/ast-grep-skill @ `3148c69` (fallback binary pin synced to `ast-grep` `0.45.0`; user-cache fallback path, bytecode suppression, and pattern/CLI reference fixes synced from `code-yeongyu/oh-my-openagent` `packages/shared-skills/skills/ast-grep/` at `573e7885f6`, retaining local `ocmm` binary resolution)
 
 ```text
 MIT License
@@ -150,8 +150,8 @@ Applies to `skills/coding-agent-sessions/` and its packaged Codex copy under `pl
 - Source: `code-yeongyu/oh-my-openagent`, `packages/shared-skills/skills/coding-agent-sessions/`, at revision `f2872273d6866026a2262315e54dbf21760154d3`
 - Relevant upstream history includes commits `dff394666c766a1e683e71f4d68a2f6b66986eea`, `f2a1d761b93c4e75e7a1aec20a0a97c51667f645`, `aaaba202bcf2cd8ed84020f9dda31ef7ab309cc2`, and `cb8d15136bb395af7368cc8ce2528f12ac277c5e`
 - Upstream attribution: Copyright (c) Yeongyu Kim and contributors
-- Local modifications: development-only upstream files (`.gitignore`, `.npmignore`, `pyrightconfig.json`, `scripts/tests/`) are omitted from this tree; runtime skill files are preserved verbatim.
-- Other local adaptations informed by `code-yeongyu/oh-my-openagent` (such as `skills/frontend/references/perfection/state-and-flow.md` and `skills/frontend/references/visual-qa.md` informed by commits `59b4ac1f67`, `dc44c97abc`, and `317fd11bb2`) are maintained host-neutral adaptations rather than verbatim upstream copies.
+- Local modifications: development-only upstream files (`.gitignore`, `.npmignore`, `pyrightconfig.json`, `scripts/tests/`) are omitted from this tree. The local Python 3.11+ standard-library implementation is retained rather than adopting the upstream Bun/TypeScript rewrite, and carries local modifications backported from upstream through `573e7885f6` (`~/.omo` discovery for `senpi`, intermediate `user_message` search matching, `sys.dont_write_bytecode = True` / `python3 -B`, and host-neutral OpenCode subagent examples).
+- Other local adaptations informed by `code-yeongyu/oh-my-openagent` (including `skills/frontend/`, `skills/debugging/`, `skills/remove-ai-slops/`, and concurrency/provenance/cleanup guidance informed by commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, and `573e7885f6`) are maintained host-neutral adaptations rather than verbatim upstream copies.
 
 ```text
 # License
@@ -246,7 +246,7 @@ Applies to `skills/frontend/` and its packaged Codex copy under `plugins/deepwor
 
 - `skills/frontend/SKILL.md`, `references/design/README.md`, `references/design/_INDEX.md`, `references/design/aside.md`, `references/design/clone-from-url.md`, `references/design/design-system-architecture.md`, `references/design/interaction-skill.md`, `references/design/react-dev-tooling-skill.md`, `references/perfection/README.md`, `references/perfection/react-perf-tooling.md`, `references/perfection/state-and-flow.md`, `references/visual-qa.md`, and `scripts/perfection/lighthouse-audit.py` are maintained local files.
 - `aside.md` and `clone-from-url.md` follow the workflow lineage of MIT-licensed `JCodesMore/ai-website-cloner-template` without copying template source.
-- External reference sets referenced by the frontend router (not vendored in `ocmm`):
+- Historical upstream reference lineage (not vendored in `ocmm` and not routed locally):
   - Open Design (`https://github.com/nexu-io/open-design`, commit `6afe7eae156bfa29251a51fd0636649c257f7444`, Copyright 2026 Open Design contributors, Apache-2.0)
   - taste-skill (`https://github.com/Leonxlnx/taste-skill`, commit `06d6028b5c623016c59ce8536f578e5a1127b499`, Copyright (c) 2026 Leonxlnx, MIT)
   - UI/UX Pro Max (`https://github.com/nextlevelbuilder/ui-ux-pro-max-skill`, commit `f32d6a61cdf0bfd57404c45854583fd19ff95088`, Copyright (c) 2024 Next Level Builder, MIT)
