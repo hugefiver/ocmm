@@ -161,6 +161,8 @@ export function normalizeShorthand(
     ) as Record<string, PermissionValue>
   }
   if ("permission" in entry && entry.permission) {
+    // Last match wins: a shorthand tool must not pull an explicit rule ahead of its wildcard.
+    if (out.permission) for (const key of Object.keys(entry.permission)) delete out.permission[key]
     out.permission = { ...(out.permission ?? {}), ...entry.permission }
   }
 

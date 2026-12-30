@@ -24,12 +24,13 @@
  * the \`shim\` section of ocmm.json[c]. CLI flags override config values.
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from "node:fs"
+import { existsSync, readFileSync, mkdirSync, rmSync } from "node:fs"
 import { homedir, platform } from "node:os"
 import { join, dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { spawn } from "node:child_process"
 import { stripJsoncCommentsAndTrailingCommas } from "../config/load.ts"
+import { writePrivateConfig } from "../config/write-private-config.ts"
 import type { ShimConfig, IsolationMode } from "../config/schema.ts"
 
 // --- types ---
@@ -194,7 +195,7 @@ function copyOcmmConfig(isolatedConfigDir: string): void {
   for (const name of ["ocmm.jsonc", "ocmm.json"]) {
     const src = join(globalDir, name)
     if (existsSync(src)) {
-      copyFileSync(src, join(isolatedConfigDir, name))
+      writePrivateConfig(join(isolatedConfigDir, name), readFileSync(src))
       return
     }
   }
@@ -205,7 +206,7 @@ function copyOcmmConfig(isolatedConfigDir: string): void {
     categories: {},
   }
   const dst = join(isolatedConfigDir, "ocmm.jsonc")
-  writeFileSync(dst, JSON.stringify(defaultConfig, null, 2) + "\n", "utf8")
+  writePrivateConfig(dst, JSON.stringify(defaultConfig, null, 2) + "\n")
 }
 
 // --- arg parsing ---
@@ -490,7 +491,7 @@ function main(): void {
     }
     case "config-file": {
       mkdirSync(dirname(isoFile), { recursive: true })
-      writeFileSync(isoFile, JSON.stringify(config, null, 2) + "\n", "utf8")
+      writePrivateConfig(isoFile, JSON.stringify(config, null, 2) + "\n")
       env.OPENCODE_CONFIG = isoFile
       break
     }
@@ -498,7 +499,7 @@ function main(): void {
       // OPENCODE_CONFIG_DIR: redirect config dir, configs are additive.
       mkdirSync(join(isoDir, "opencode"), { recursive: true })
       const configPath = join(isoDir, "opencode", "opencode.json")
-      writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n", "utf8")
+      writePrivateConfig(configPath, JSON.stringify(config, null, 2) + "\n")
       copyOcmmConfig(join(isoDir, "opencode"))
       env.OPENCODE_CONFIG_DIR = isoDir
       break
@@ -507,7 +508,7 @@ function main(): void {
       // XDG_CONFIG_HOME: full config isolation, can strip plugins.
       mkdirSync(join(isoDir, "opencode"), { recursive: true })
       const configPath = join(isoDir, "opencode", "opencode.json")
-      writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n", "utf8")
+      writePrivateConfig(configPath, JSON.stringify(config, null, 2) + "\n")
       copyOcmmConfig(join(isoDir, "opencode"))
       env.XDG_CONFIG_HOME = isoDir
       break

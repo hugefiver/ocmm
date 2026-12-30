@@ -413,10 +413,12 @@ OpenCode still uses `dist/index.js` and its OpenCode hook surface. The Codex ada
 
 ## Configure
 
-Drop a config file in either of these locations (project wins on conflicts):
+Drop a config file in either of these locations (project settings normally win on conflicts):
 
 - `<project>/.opencode/ocmm.jsonc`
 - `~/.config/opencode/ocmm.jsonc` (all platforms, including Windows — follows opencode's convention)
+
+Project settings can tighten agent permissions but cannot relax a user's `tools.<tool>: false` or `permission.<tool>: "deny"` / `"ask"`. For example, a project can change the builder model, but `permission.edit: "allow"` cannot override `tools.write: false`. The same limits apply to project profiles and tool patterns. Only the user can authorize MCP environment keys.
 
 Schema (Zod-validated; unknown object keys are stripped). Declared invalid fields fail direct schema parsing and are pruned locally by runtime loading so valid siblings and lower-priority values can survive. All fields optional:
 
@@ -880,7 +882,7 @@ The imported subtree has its separate license in `skills/coding-agent-sessions/L
 
 ## Profiles
 
-A **profile** is a named partial overlay on the base config. It can override any top-level field (agents, categories, runtimeFallback, subagent, debug, etc.) except `profiles` and `activeProfile` themselves. At load time, after merging user + project configs, the active profile is deep-merged over the result — profile wins over both.
+A **profile** is a named partial overlay on the base config. After merging user and project settings, OCMM applies the active profile last. A profile cannot nest `profiles` or `activeProfile`. Selecting a different profile or shadowing a user profile in the project does not lift the user's agent permission limits.
 
 ### Selecting a profile
 

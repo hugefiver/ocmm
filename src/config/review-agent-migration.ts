@@ -61,7 +61,7 @@ export class ReviewConfigConflictError extends Error {
 }
 
 /** Canonical key produced by migrating `originalKey`. `null` if not a review-migration key. */
-function migrationTarget(originalKey: string): "oracle-2nd" | null {
+export function migrationTarget(originalKey: string): "oracle-2nd" | null {
   if (originalKey === "oracle-2nd") return "oracle-2nd"
   if (originalKey === "oracle-high") return "oracle-2nd"
   if (originalKey === "oracle-second") return "oracle-2nd"

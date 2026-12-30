@@ -6,6 +6,8 @@ import { join } from "node:path"
 
 import { loadConfig, loadOpenCodePluginConfig } from "./load.ts"
 import { defaultConfig, type OcmmConfig } from "./schema.ts"
+import { createConfigHandler } from "../hooks/config.ts"
+import { createEffectiveRouteRegistry } from "../routing/route-registry.ts"
 
 const PLUGIN_ENV_KEYS = ["OCMM_PROFILE", "OCMM_NO_PROFILE", "OCMM_FAST", "OPENCODE_CONFIG_CONTENT"] as const
 type PluginEnvKey = (typeof PLUGIN_ENV_KEYS)[number]
@@ -255,6 +257,80 @@ test("generic and plugin loading restore lower profile values after invalid over
   }
 })
 
+test("project layers can tighten user tool permissions but cannot grant through another field or profile", async () => {
+  const xdg = makeTempXdg()
+  const project = join(xdg, "project")
+  const projectDir = join(project, ".opencode")
+  const userDir = join(xdg, "opencode", "ocmm-profiles")
+  try {
+    mkdirSync(join(projectDir, "ocmm-profiles"), { recursive: true })
+    mkdirSync(userDir)
+    writeConfig(xdg, {
+      agents: {
+        orchestrator: { tools: { edit: false }, permission: { bash: "ask", read: "ask", "mcp_*": "deny", mcp_docs: "allow" } },
+        planner: { permission: { write: "deny" }, variants: { high: "high" } },
+        reviewer: { permission: { "mcp_*": "allow", mcp_admin: "deny" } },
+        clarifier: { tools: { mcp_admin: true, "mcp_*": false, mcp_docs: true } },
+        oracle: { permission: { mcp_admin: "allow", "mcp_*": "deny", mcp_docs: "allow" } },
+      },
+      activeProfile: "personal",
+      profiles: {
+        personal: { agents: { builder: { permission: { "*": "deny", read: "allow" } } } },
+        inline: { agents: { orchestrator: { permission: { webfetch: "ask" } } } },
+      },
+    })
+    writeFileSync(join(userDir, "directory.json"), JSON.stringify({ agents: { orchestrator: { tools: { webfetch: false } } } }))
+    const overlay = { agents: {
+      orchestrator: { model: "custom/selected", tools: { edit: true, bash: true, read: false },
+        permission: { edit: "allow", apply_patch: "allow", bash: "allow", webfetch: "allow", mcp_search: "allow", glob: "allow", "*": "allow" } },
+      planner: { permission: { write: "allow" } },
+      reviewer: { tools: { mcp_admin: true } },
+      builder: { permission: { read: "allow", bash: "allow" }, tools: { bash: true } },
+    } }
+    writeFileSync(join(projectDir, "ocmm-profiles", "directory.json"), JSON.stringify(overlay))
+    for (const [source, config, webfetch] of [
+      ["base", overlay, "allow"],
+      ["inline", { activeProfile: "inline", profiles: { inline: overlay } }, "ask"],
+      ["directory", { activeProfile: "directory" }, "deny"],
+    ] as const) {
+      writeFileSync(join(projectDir, "ocmm.json"), JSON.stringify(config))
+      for (const load of [loadWithXdg, loadPluginWithXdg]) {
+        const { config: loaded } = load(xdg, project)
+        assert.equal(loaded.agents?.orchestrator?.tools?.edit, false, source)
+        const out: { agent: Record<string, { permission: Record<string, string>; model: string }> } = { agent: {} }
+        await createConfigHandler({ getConfig: () => loaded, routeRegistry: createEffectiveRouteRegistry(), getFastMode: () => false })(out, undefined)
+        const { permission, model } = out.agent.orchestrator
+        assert.equal(model, "custom/selected", source)
+        assert.equal(permission.edit, "deny", source)
+        assert.equal(permission.apply_patch, "deny", source)
+        assert.equal(permission["*"], undefined, source)
+        assert.equal(permission.mcp_docs, "allow", source)
+        assert.equal(permission.bash, "ask", source)
+        assert.equal(permission.read, "deny", source)
+        assert.equal(permission.mcp_search, "deny", source)
+        assert.equal(permission.glob, "allow", source)
+        assert.equal(permission.webfetch, webfetch, source)
+        assert.equal(out.agent["planner-high"].permission.write, "deny", source)
+        const admin = Object.entries(out.agent.reviewer.permission).findLast(([key]) => key === "mcp_admin" || key === "mcp_*")
+        assert.equal(admin?.[1], "deny", source)
+        for (const role of ["clarifier", "oracle"]) {
+          const rules = Object.entries(out.agent[role].permission)
+          for (const [key, expected] of [["mcp_admin", "deny"], ["mcp_docs", "allow"]]) {
+            assert.equal(rules.findLast(([name]) => name === key || name === "mcp_*")?.[1], expected, `${role}/${key}`)
+          }
+        }
+        // OpenCode uses the last matching permission, including restored profile patterns.
+        for (const [tool, action] of [["read", "allow"], ["bash", "deny"]]) {
+          const rule = Object.entries(out.agent.builder.permission).findLast(([key]) => key === "*" || key === tool)
+          assert.equal(rule?.[1], action, `${source}: ${tool}`)
+        }
+      }
+    }
+  } finally {
+    rmSync(xdg, { recursive: true, force: true })
+  }
+})
+
 test("generic keeps and plugin restores lower inline qualified-alias targets after invalid overrides", () => {
   const xdg = makeTempXdg()
   const project = mkdtempSync(join(tmpdir(), "ocmm-plugin-inline-alias-layers-"))
@@ -323,7 +399,7 @@ test("plugin loading returns defaults for an invalid active project descriptor",
   const project = mkdtempSync(join(tmpdir(), "ocmm-plugin-invalid-active-"))
   try {
     writeConfig(xdg, {
-      agents: { "invalid-config": { model: "BASE" } },
+      agents: { "invalid-config": { model: "BASE" }, builder: { tools: { edit: false } } },
       fastModels: { providers: ["base-provider"] },
       profiles: {
         precision: {
@@ -345,6 +421,7 @@ test("plugin loading returns defaults for an invalid active project descriptor",
     assert.equal(loaded.activeProfile, "precision")
     assert.deepEqual(loaded.config.fastModels.providers, [])
     assert.equal(loaded.config.agents?.["invalid-config"], undefined)
+    assert.equal(loaded.config.agents?.builder?.permission?.edit, "deny")
   } finally {
     rmSync(xdg, { recursive: true, force: true })
     rmSync(project, { recursive: true, force: true })

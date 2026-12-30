@@ -407,6 +407,7 @@ function mergePermission(entry: Record<string, unknown>, permission: PermissionD
   const existing = isRecord(entry.permission) ? entry.permission : {}
   const merged: Record<string, unknown> = { ...existing }
   for (const [name, value] of Object.entries(permission)) {
+    if (overwrite) delete merged[name]
     if (overwrite || merged[name] === undefined) merged[name] = value
   }
   entry.permission = merged
@@ -465,7 +466,9 @@ function promptForBuiltinAgent(
   selectedModel?: string,
 ): string {
   const promptName = agent.promptSource ?? agent.name
-  const rolePrompt = getAgentPrompt(promptName).trim()
+  const rolePrompt = promptName === "code-search" || promptName === "doc-search"
+    ? agent.description ?? ""
+    : getAgentPrompt(promptName).trim()
   const modelPrompt = deepworkPromptForAgent(agent, override, workflow, selectedModel, promptName).trim()
   return composeBuiltinPrompt(rolePrompt, modelPrompt, "The role prompt above is authoritative for this agent's scope, permissions, and output contract. Use the selected workflow guidance below only for reliability and general execution discipline when it does not conflict with the role prompt.")
 }

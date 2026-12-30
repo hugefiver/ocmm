@@ -1,6 +1,7 @@
 import { describe, it, before, after } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync, mkdirSync, chmodSync } from "node:fs"
+import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync, mkdirSync, chmodSync, statSync } from "node:fs"
+import { writePrivateConfig } from "../config/write-private-config.ts"
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -15,6 +16,23 @@ import {
   resolveOpencodeBin,
   buildChildEnv,
 } from "./shim.ts"
+
+it("keeps isolated configuration private on creation and replacement", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocmm-private-"))
+  try {
+    const file = join(root, "config.json")
+    writePrivateConfig(file, '{"provider":{}}')
+    if (process.platform !== "win32") {
+      assert.equal(statSync(file).mode & 0o777, 0o600)
+      chmodSync(file, 0o644)
+    }
+    writePrivateConfig(file, Buffer.from("{}"))
+    assert.equal(readFileSync(file, "utf8"), "{}")
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 describe("shim parseArgs", () => {
   it("parses --profile", () => {

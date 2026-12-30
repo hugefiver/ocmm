@@ -31,6 +31,7 @@ import { stripLeadingUtf8Bom } from "../shared/text.ts"
 import { createConfigDiagnostics, type ConfigDiagnostics } from "./diagnostics.ts"
 import { deepMerge, isPlainObject, mergeProfileOverlay } from "./merge.ts"
 import { materializeQualifiedAgentAliases } from "./profile-aliases.ts"
+import { keepUserPermissions } from "./user-permissions.ts"
 import type { ProfileDescriptor, ProfileDescriptorError, ProfileSource } from "./profile-types.ts"
 import {
   assertSelectedReviewProfileCompatible,
@@ -269,6 +270,8 @@ type LocatedConfigLayers = {
   includeUser: boolean
   sources: ConfigSources
   rawLayers: RawConfigLayer[]
+  userProfiles?: ReadonlyMap<string, DirectoryProfileDescriptor>
+  projectProfiles?: ReadonlyMap<string, DirectoryProfileDescriptor>
 }
 
 function locateConfigLayers(opts: LoadConfigOptions = {}): LocatedConfigLayers {
@@ -348,11 +351,34 @@ function loadDirectoryProfileDescriptors(
         warn,
       )
     : new Map()
+  located.userProfiles = userDescriptors
+  located.projectProfiles = projectDescriptors
   return composeProfileDescriptors(userDescriptors, projectDescriptors)
+}
+
+function withUserPermissions(located: LocatedConfigLayers, loaded: LoadedConfig): LoadedConfig {
+  if (!located.includeUser || (!located.sources.project && !located.projectProfiles?.has(loaded.activeProfile ?? ""))) return loaded
+  const raw = located.rawLayers.find(layer => layer.source === located.sources.user)?.value
+  const user = isPlainObject(raw) ? raw : {}
+  const profileAgents = (name: string | undefined) => {
+    if (!name) return undefined
+    const directory = located.userProfiles?.get(name)
+    const selected = directory ? directory.value : isPlainObject(user.profiles) ? user.profiles[name] : undefined
+    if (!directory?.error && isPlainObject(selected) && isPlainObject(selected.agents)) return selected.agents
+  }
+  // A project may select a different profile or shadow a user profile of the same name.
+  const own = selectActiveProfile({ activeProfile: user.activeProfile })
+  keepUserPermissions(loaded.config, deepMerge(user.agents, profileAgents(own)))
+  if (loaded.activeProfile !== own) keepUserPermissions(loaded.config, deepMerge({}, profileAgents(loaded.activeProfile)))
+  return loaded
 }
 
 export function loadConfig(opts: LoadConfigOptions = {}): LoadedConfig {
   const located = locateConfigLayers(opts)
+  return withUserPermissions(located, loadGenericConfig(located))
+}
+
+function loadGenericConfig(located: LocatedConfigLayers): LoadedConfig {
   const { sources, rawLayers } = located
   const diagnostics = createConfigDiagnostics()
 
@@ -443,14 +469,14 @@ export function loadOpenCodePluginConfig(
   const located = locateConfigLayers({ ...options, host: "opencode" })
   const diagnostics = createConfigDiagnostics()
   try {
-    return loadOpenCodePluginConfigStrict(located, diagnostics)
+    return withUserPermissions(located, loadOpenCodePluginConfigStrict(located, diagnostics))
   } catch (err) {
     if (!(err instanceof PluginProfilePipelineError) && !(err instanceof ReviewConfigConflictError)) {
       throw err
     }
     const activeProfile = deriveActiveProfileFromRawLayers(located.rawLayers)
     log.warn(`ocmm opencode plugin config validation failed; using defaults: ${(err as Error).message}`)
-    return { config: defaultConfig(), sources: located.sources, ...(activeProfile ? { activeProfile } : {}) }
+    return withUserPermissions(located, { config: defaultConfig(), sources: located.sources, ...(activeProfile ? { activeProfile } : {}) })
   } finally {
     diagnostics.flush()
   }
