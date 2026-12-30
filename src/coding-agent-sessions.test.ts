@@ -227,6 +227,38 @@ test("OpenCode storage fixtures preserve parent-child linkage without invoking o
   }
 })
 
+test("Codex search keeps rollout prompts alongside the SQLite thread metadata", () => {
+  const home = mkdtempSync(join(tmpdir(), "ocmm-codex-search-"))
+  try {
+    const root = join(home, ".codex")
+    const file = join(root, "sessions", "rollout-demo.jsonl")
+    writeJsonl(file, [
+      { type: "session_meta", payload: { id: "demo" } },
+      ...["needle-start", "needle-middle", "needle-end"].map(text => ({ type: "response_item", payload: { role: "user", content: [{ text }] } })),
+    ])
+    runPythonInline([
+      "import sqlite3, sys",
+      "with sqlite3.connect(sys.argv[1]) as db:",
+      " db.execute('CREATE TABLE threads (id, rollout_path, cwd, created_at, updated_at, model_provider, model, first_user_message, tokens_used)')",
+      " db.execute('INSERT INTO threads VALUES (?, ?, NULL, 100, 101, NULL, ?, NULL, 17)', ('demo', sys.argv[2], 'index-model'))",
+    ].join("\n"), [join(root, "state_1.sqlite"), file])
+    const result = spawnSync(PYTHON, ["-B", FINDER, "search", "needle-", "--platform", "codex"], {
+      env: { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: root }, encoding: "utf8",
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const matches = rows(parsePayload(result.stdout))
+    assert.deepEqual(matches.map(m => [m.id, m.model]), [["demo", "index-model"]])
+    const match = matches[0]!
+    assert.equal(match.first_user_message, "needle-start")
+    assert.equal(match.last_user_message, "needle-end")
+    assert.deepEqual(Object.fromEntries(rows(match, "match_reasons").map(r => [r.snippet, r.field])), {
+      "needle-start": "first_user_message", "needle-middle": "user_message", "needle-end": "last_user_message",
+    })
+  } finally {
+    cleanupSandbox(home)
+  }
+})
+
 test("Senpi .omo home discovery, intermediate user_message search, and bytecode suppression", () => {
   const sandbox = mkdtempSync(join(tmpdir(), "ocmm-agent-sessions-omo-"))
   const scriptsPycache = join(SOURCE_SKILL_ROOT, "scripts", "__pycache__")
