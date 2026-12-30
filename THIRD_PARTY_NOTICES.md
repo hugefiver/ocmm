@@ -7,12 +7,16 @@ This repository (`ocmm`) is licensed under the root [LICENSE](LICENSE) (`License
 ## 1. Senpi / pi-mono Prompt Calibrations (MIT)
 
 Applies to:
+- `prompts/{v1,codex}/deepwork/{gemini-4-neon,deepseek-v4-1-flash}.md`
+  - Adapted from `@code-yeongyu/senpi` `2026.12.29-5`, commit `25b6f4318d8dafcd8478cf5baa80d2bcbc6ebc28` (`packages/coding-agent/src/core/extensions/builtin/prompt-preset`)
+- `prompts/{v1,codex}/deepwork/{gpt-compact,claude-opus-5-6}.md` and task tracking in `prompts/shared/execution-guidance.md`
+  - Adapted from `@code-yeongyu/senpi` `2026.12.25-6`, `packages/coding-agent/src/core/extensions/builtin/prompt-preset` (compact GPT: `e8a6e9d3b6`; Opus 5.6: `1a0755d774`, `00ab666532`; task updates: `28520f3146`)
 - `prompts/v1/deepwork/gpt-6-3-astra.md` and `prompts/codex/deepwork/gpt-6-3-astra.md`
   - Adapted from `@code-yeongyu/senpi` `2026.12.12`, commit `35b6f67742514ebb2458ceae651fca555100e83c` (`packages/coding-agent/src/core/extensions/builtin/prompt-preset`)
 - `prompts/v1/deepwork/kimi-k3-1.md` and `prompts/codex/deepwork/kimi-k3-1.md`
   - Adapted from `@code-yeongyu/senpi` `2026.11.3-3`, commit `29eedcbe7c0cdf1c89eac7c94d4093b485925303` (`packages/coding-agent/src/core/extensions/builtin/prompt-preset`)
 
-Local adaptation: additive, identity-neutral guidance under `ocmm`'s role, workflow, host-tool, authorization, delegation, and verification contracts.
+Local adaptation: identity-neutral guidance under `ocmm`'s role, workflow, host-tool, authorization, delegation, and verification contracts.
 
 ```text
 MIT License
@@ -151,6 +155,8 @@ Applies to `skills/coding-agent-sessions/` and its packaged Codex copy under `pl
 - Relevant upstream history includes commits `dff394666c766a1e683e71f4d68a2f6b66986eea`, `f2a1d761b93c4e75e7a1aec20a0a97c51667f645`, `aaaba202bcf2cd8ed84020f9dda31ef7ab309cc2`, and `cb8d15136bb395af7368cc8ce2528f12ac277c5e`
 - Upstream attribution: Copyright (c) Yeongyu Kim and contributors
 - Local modifications: development-only upstream files (`.gitignore`, `.npmignore`, `pyrightconfig.json`, `scripts/tests/`) are omitted from this tree. The local Python 3.11+ standard-library implementation is retained rather than adopting the upstream Bun/TypeScript rewrite, and carries local modifications backported from upstream through `573e7885f6` (`~/.omo` discovery for `senpi`, intermediate `user_message` search matching, `sys.dont_write_bytecode = True` / `python3 -B`, and host-neutral OpenCode subagent examples).
+- DAP adapter arguments and runtime reference corrections in `skills/debugging/` and its packaged Codex copy adapt `code-yeongyu/oh-my-openagent` `6af94fd05c`.
+- Hashline edit handling (`4759a63277`, `18b41e76f2`, `a7a168e40a`), user permission limits (`37d092317b`), and `init-deep` and `report-fidelity` guidance (`b924ab534c`, `2047edfeed`) adapt `code-yeongyu/oh-my-openagent` to local tool and configuration contracts.
 - Other local adaptations informed by `code-yeongyu/oh-my-openagent` (including `skills/frontend/`, `skills/debugging/`, `skills/remove-ai-slops/`, and concurrency/provenance/cleanup/visual-research guidance informed by commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, `573e7885f6`, and `d6cd0295df`) are maintained host-neutral adaptations rather than verbatim upstream copies.
 
 ```text

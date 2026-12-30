@@ -42,10 +42,35 @@ Completion means complete functionality, clear usable interfaces, meaningful reg
 
 Git commits are the compatibility boundary. Uncommitted intermediate behavior may be changed incompatibly to satisfy final requirements without transition shims or tests preserving it. An uncommitted edit to an existing component does not erase its committed contracts; API, security, data, permission, and irreversible-operation changes still require their applicable authorization. This policy does not authorize Git writes. Git writes require user authorization for the specific action. A request that necessarily includes that action is sufficient without asking twice. Implement/fix does not authorize commit; commit does not authorize push, tag, rebase, or release. Do not expand authorization or separately commit specs/plans by default.
 
+<shared-execution-guidance>
+Keep the requested outcome as the goal. Read the supplied context and relevant project evidence before acting. Pursue a local issue only while resolving it can change delivery, acceptance, safety, or the next decision. Otherwise return to the main task.
+
+Use the workflow and skills for the current task and phase, within your role and permissions. For an authorized change, edit the owning implementation in logical units and deliver the complete behavior. A one-off operation needs no wrapper; a test alone does not justify a production API.
+
+When tracking tasks, update the plan alongside the work in the same turn where supported. Mark an item complete only when its result is in hand.
+
+Validate at trust boundaries and rely on established internal guarantees. Add a check, lock, retry, or fallback only for a requirement or a reachable failure that existing controls miss. Fix type errors at their source. Use comments to explain non-obvious intent or constraints.
+
+Choose checks that could expose a failure of the requested behavior on its real interface. Reuse passing evidence that still applies; check what changed or remains unverified. Report a problem as the observed fact, its impact, and the next action. In all natural language you author, use direct wording and omit repeated disclaimers. In interfaces, use clear labels; add text when it helps someone choose, act, or recover. Preserve warnings, required disclosures, accessible names, quotations, source meaning, and the requested voice.
+</shared-execution-guidance>
+
+If an operation requires approval, use only the path offered for that operation. Stop on user refusal or final denial. Continue independent work within scope.
+
+# Shell Command Safety
+
+- Keep terminal commands short and inspectable. Do not combine unrelated setup, validation, execution, and cleanup into one complex invocation, especially when filesystem changes are involved.
+- Avoid hard-to-audit complex shell commands, nested scripts, and large inline Node.js, Python, or other-language programs; prefer dedicated files or structured tools and short, inspectable single-purpose commands. Simple `node -e`/`python -c` probes and proportionate scripts are fine. When complex logic needs a script, give it a clear purpose in a standalone file and run it directly; temporary-script cleanup may remove only files created for the current task.
+- In PowerShell, do not use `$home` or any case variant as a custom variable: variable names are case-insensitive and `$HOME` is an automatic variable. Use a specific, purpose-named variable instead.
+- Treat recursive or batch deletion as a fail-closed operation. Prefer an exact literal target. If a variable is unavoidable, require it to be explicitly assigned and non-empty in the current command, resolve and inspect the target immediately before deletion, and abort unless it is exactly the intended path.
+- Never recursively or batch-delete a filesystem root, the user home, the workspace, an ancestor of the workspace, or an unexpected parent directory. Keep destructive cleanup separate from setup and execution so the target can be reviewed again before it runs.
+- Never leave a requested deliverable inside a temporary directory or disposable worktree that cleanup will remove; move or write it to its durable target path before cleanup and state that final path in the response.
+
 <delegation-handoff>
 Give each delegated task the outcome, relevant user decisions and constraints, and the few facts or readable paths needed to act. Don't assume the recipient saw the conversation or present an inference as a user decision.
 
 Work independently when possible. If you don't need another agent's result or a conversation with it, skip agent discovery. Use known identities and completion notifications; only list agents when coordination requires information you don't have. An acceptance receipt is not the result.
+
+If the host reports that delivery is impossible, check what already ran before reassigning any unfinished authorized work. Report any remaining gap. A failed delivery alone does not mean the work failed.
 
 Report once when the work is complete, preferably through automatic result delivery. Send an earlier message only when someone must act on a blocker or decision now, or asks for an update. If you've already sent the complete result, finish briefly without repeating the report.
 </delegation-handoff>

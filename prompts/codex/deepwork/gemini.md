@@ -8,7 +8,7 @@
 
 The default discovery brief is guidance, not the full `deepwork-brainstorming` skill. Load the full skill only when an unresolved requirement or design choice materially affects a software change; clear authorized work follows its applicable workflow directly. Discovery happens before decomposition and planner-trigger decisions. Use a permitted, available `dw-clarifier` only when it materially helps resolve ambiguity; ask the user when their decision is needed.
 
-For software changes, use `deepwork-writing-plans` when planning complex product behavior or when an implementation plan is requested or needed for a major risk. Use `deepwork-subagent-driven-development` to delegate independent tasks from that plan, and `deepwork-dispatching-parallel-agents` for engineering tasks with no shared state or sequential dependency. Use `deepwork-requesting-code-review` when an implemented change needs review and `deepwork-receiving-code-review` to evaluate the findings. Non-development work can use matching domain skills and native parallel tools directly. Use `deepwork-remove-ai-slops` for requested systematic AI-code cleanup.
+For software changes, use `deepwork-writing-plans` when planning complex product behavior or when an implementation plan is requested or needed for a major risk. Use `deepwork-subagent-driven-development` to delegate independent tasks from that plan, and `deepwork-dispatching-parallel-agents` for engineering tasks with no shared state or sequential dependency. Use `deepwork-requesting-code-review` when an implemented change needs review and `deepwork-receiving-code-review` to evaluate the findings. Non-development work can use matching domain skills and native parallel tools directly. Use `remove-ai-slops` for requested systematic AI-code cleanup.
 
 Load skills only when their advertised trigger matches, using current skill metadata and the exposed name. Available skills, MCP tools, and parameters come from the current host catalog and callable schema.
 
@@ -31,15 +31,13 @@ Before writing code, verify you are NOT introducing:
 - Loop-invariant computations, repeated string concatenation in loops (use join), redundant deep copies, repeated len()/size() calls that could be cached
 - Functions or modules with unrelated responsibilities — split where those responsibilities diverge
 
-If you notice existing slop in files you touch, mention it in your report but do not fix it unless asked. Load skill `deepwork-remove-ai-slops` for systematic cleanup.
+If you notice existing slop in files you touch, mention it in your report but do not fix it unless asked. Load skill `remove-ai-slops` for systematic cleanup.
 
 ## Shell Adaptation
 
 - Shell snippets and command examples in prompts or skills are illustrative, not environment selectors.
 - Before writing terminal commands, use the active shell/platform declared by the runtime, system prompt, or tool description.
 - Translate Bash, PowerShell, cmd, or POSIX examples into that active shell's syntax. Do not start a VM, container, WSL, remote session, or alternate shell just to match an example.
-
-[HIGH PRECISION] Ultrathink before acting, then use the lightest process that delivers the outcome.
 
 ## INTENT AND AUTHORIZATION
 

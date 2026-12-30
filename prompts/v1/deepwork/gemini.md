@@ -39,8 +39,6 @@ If you notice existing slop in files you touch, mention it in your report but do
 - Before writing terminal commands, use the active shell/platform declared by the runtime, system prompt, or tool description.
 - Translate Bash, PowerShell, cmd, or POSIX examples into that active shell's syntax. Do not start a VM, container, WSL, remote session, or alternate shell just to match an example.
 
-[HIGH PRECISION] Ultrathink before acting, then use the lightest process that delivers the outcome.
-
 ## INTENT AND AUTHORIZATION
 
 Match the action to the user's requested outcome. Explanation, research, investigation, and evaluation requests do not authorize implementation; a bug report alone does not authorize unrelated refactoring. If available evidence already answers the request, answer without unnecessary retrieval, planning, or delegation.

@@ -11,9 +11,10 @@ import { basename, extname, join, relative, resolve, sep } from "node:path"
 
 import { type OcmmConfig } from "../config/schema.ts"
 import { loadConfig, type ConfigHost } from "../config/load.ts"
+import { writePrivateConfig } from "../config/write-private-config.ts"
 import { createConfigHandler } from "../hooks/config.ts"
 import { classifyModelFamily, isGpt61OrLaterSolModel, isGpt6AstraModel, isGpt6LunaModel, supportsNativeGptMaxReasoning } from "../intent/model-family.ts"
-import { getDelegationHandoff, loadAllPrompts } from "../intent/prompt-loader.ts"
+import { getDelegationHandoff, getExecutionGuidance, getShellSafetyPrompt, loadAllPrompts } from "../intent/prompt-loader.ts"
 import { DEFAULT_SKILLS_ROOT, loadSharedSkills, loadV1SkillBriefs, V1_COMMAND_SKILLS } from "../intent/skill-loader.ts"
 import { LOGICAL_TIER_ORDER } from "../logical-tiers/names.ts"
 import { createBuiltinMcps, loadMcpJsonSync, mergeMcpServers } from "../mcp/index.ts"
@@ -142,7 +143,7 @@ export async function generateCodexPlugin(options: {
   writeJson(join(pluginRoot, "package.json"), createPluginRuntimePackage(version))
   stageCodexRuntime(projectRoot, pluginRoot)
   const mcpManifest = createCodexMcpManifest(loaded.config, projectRoot, pluginRoot, options.includeProjectMcp)
-  writeJson(join(pluginRoot, ".mcp.json"), mcpManifest)
+  writePrivateConfig(join(pluginRoot, ".mcp.json"), `${JSON.stringify(mcpManifest, null, 2)}\n`)
 
   const agents = await buildCodexAgents({
     config: loaded.config,
@@ -646,6 +647,12 @@ Reuse passing evidence when it still covers the current claim and no change mate
 Completion means complete functionality, clear usable interfaces, meaningful regression coverage, and evidence from the real surface. Task status labels are informational; acknowledgements alone are not evidence. An optional or redundant child does not block a result already proven through the actual interface. Use stricter process only when the user explicitly requires it or a concrete high-risk boundary needs it, limited to that risk.
 
 Git commits are the compatibility boundary. Uncommitted intermediate behavior may be changed incompatibly to satisfy final requirements without transition shims or tests preserving it. An uncommitted edit to an existing component does not erase its committed contracts; API, security, data, permission, and irreversible-operation changes still require their applicable authorization. This policy does not authorize Git writes. Git writes require user authorization for the specific action. A request that necessarily includes that action is sufficient without asking twice. Implement/fix does not authorize commit; commit does not authorize push, tag, rebase, or release. Do not expand authorization or separately commit specs/plans by default.
+
+${getExecutionGuidance()}
+
+If an operation requires approval, use only the path offered for that operation. Stop on user refusal or final denial. Continue independent work within scope.
+
+${getShellSafetyPrompt().trim()}
 
 ${getDelegationHandoff()}
 

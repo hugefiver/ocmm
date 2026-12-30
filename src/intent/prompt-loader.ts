@@ -2,7 +2,7 @@
  * Loads markdown prompts from disk at plugin startup.
  *
  * Layout under <pluginRoot>/prompts/<workflow>/:
- *     deepwork/{default,gpt,gpt-6-3-astra,claude,grok,deepseek,gemini,gemini-4,glm,codex,planner,kimi,kimi-k3-1,swe-2}.md
+ *     deepwork/<variant>.md (see DEEPWORK_VARIANTS)
  *     agents/{orchestrator,reviewer,planner,clarifier,plan-critic}.md
  *     category/{frontend,creative,hard-reasoning,research,quick,coding,normal-task,complex,deep,documenting,cross-cutting}.md
  *
@@ -27,7 +27,8 @@ const DEFAULT_PROMPTS_ROOT = join(HERE, "..", "..", "prompts")
 export type Workflow = "v1" | "codex"
 
 type DeepworkVariant = "default" | "gemini" | "glm" | "codex" | "planner" | ModelCalibrationVariant
-export type ModelCalibrationVariant = "gpt" | "gpt-6-3-astra" | "claude" | "grok" | "deepseek" | "kimi" | "kimi-k3-1" | "gemini-4" | "swe-2"
+type GptVariant = "gpt" | "gpt-compact" | "gpt-6-3-astra"
+export type ModelCalibrationVariant = GptVariant | "claude" | "claude-opus-5-6" | "grok" | "deepseek" | "deepseek-v4-1-flash" | "kimi" | "kimi-k3-1" | "gemini-4" | "gemini-4-neon" | "swe-2"
 type AgentPromptName = "orchestrator" | "reviewer" | "planner" | "clarifier" | "plan-critic"
 type CategoryName =
   | "frontend"
@@ -42,7 +43,7 @@ type CategoryName =
   | "documenting"
   | "cross-cutting"
 
-const DEEPWORK_VARIANTS: DeepworkVariant[] = ["default", "gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"]
+const DEEPWORK_VARIANTS: DeepworkVariant[] = ["default", "gpt", "gpt-compact", "gpt-6-3-astra", "claude", "claude-opus-5-6", "grok", "deepseek", "deepseek-v4-1-flash", "gemini", "gemini-4", "gemini-4-neon", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"]
 const AGENT_PROMPT_NAMES: AgentPromptName[] = ["orchestrator", "reviewer", "planner", "clarifier", "plan-critic"]
 const CATEGORY_NAMES: CategoryName[] = [
   "frontend",
@@ -134,14 +135,20 @@ export function pickDeepworkVariantForAgent(opts: {
   return pickModelBaseCalibrationVariant(opts.preferenceModel) ?? "default"
 }
 
+function gptVariant(modelID: string, { lane, version }: NonNullable<ReturnType<typeof recognizeModelName>>): GptVariant {
+  if (version?.[0] === 6) {
+    if (lane === "astra" && version[1] === 0) return "gpt-compact"
+    if (version[1] === 2 && (lane === "astra" || lane === "sol")) return "gpt-compact"
+  }
+  return isGpt63OrLaterAstraPromptModel(modelID) ? "gpt-6-3-astra" : "gpt"
+}
+
 export function pickModelBaseCalibrationVariant(
   modelID: string,
-): "codex" | "gpt" | "gpt-6-3-astra" | "gemini" | "glm" | null {
+): "codex" | GptVariant | "gemini" | "glm" | null {
   const model = recognizeModelName(modelID, true)
   if (model?.codex) return "codex"
-  if (model?.kind === "gpt") {
-    return isGpt63OrLaterAstraPromptModel(modelID) ? "gpt-6-3-astra" : "gpt"
-  }
+  if (model?.kind === "gpt") return gptVariant(modelID, model)
   if (model?.kind === "gemini" || model?.kind === "glm") {
     return model.kind
   }
@@ -153,13 +160,16 @@ export function pickModelCalibrationVariants(
   modelID: string,
 ): ModelCalibrationVariant[] {
   const model = recognizeModelName(modelID, true)
-  if (model?.kind === "claude") return ["claude"]
+  if (model?.kind === "claude") {
+    return model.opus && model.version?.[0] === 5 && model.version[1] === 6 ? ["claude", "claude-opus-5-6"] : ["claude"]
+  }
   if (model?.kind === "grok") return ["grok"]
-  if (model?.kind === "deepseek") return ["deepseek"]
+  if (model?.kind === "deepseek") return [model.promptPreset ?? "deepseek"]
   if (model?.kind === "kimi") return [isKimiK31OrLaterPromptModel(modelID) ? "kimi-k3-1" : "kimi"]
   if (model?.kind === "gpt" || model?.codex) {
-    return [isGpt63OrLaterAstraPromptModel(modelID) ? "gpt-6-3-astra" : "gpt"]
+    return [gptVariant(modelID, model)]
   }
+  if (model?.promptPreset === "gemini-4-neon") return ["gemini-4", model.promptPreset]
   if (isGemini4PromptModel(modelID)) return ["gemini-4"]
   if (model?.swe2OrLater) return ["swe-2"]
   return []

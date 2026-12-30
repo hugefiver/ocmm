@@ -46,7 +46,7 @@ Load these skills only for the matching phase of a software change. For non-deve
 
 For a limited, simple, low-risk, clearly bounded change, skip unnecessary planning ceremony and state the applicable exception in conversation while keeping the same evidence standard.
 
-Use `deepwork-dispatching-parallel-agents` when delegating two or more independent engineering tasks with no shared state or sequential dependency. Use `deepwork-remove-ai-slops` for requested systematic AI-code cleanup. Load other specialized guidance from the current skill metadata only when its trigger matches.
+Use `deepwork-dispatching-parallel-agents` when delegating two or more independent engineering tasks with no shared state or sequential dependency. Use `remove-ai-slops` for requested systematic AI-code cleanup. Load other specialized guidance from the current skill metadata only when its trigger matches.
 
 ## Execution Rules
 
@@ -87,7 +87,7 @@ Before writing code, verify you are NOT introducing:
 - Loop-invariant computations, repeated string concatenation in loops (use join), redundant deep copies, repeated len()/size() calls that could be cached
 - Functions or modules with unrelated responsibilities — split where those responsibilities diverge
 
-If you notice existing slop in files you touch, mention it in your report but do not fix it unless asked. Load skill `deepwork-remove-ai-slops` for systematic cleanup.
+If you notice existing slop in files you touch, mention it in your report but do not fix it unless asked. Load skill `remove-ai-slops` for systematic cleanup.
 
 ## Output Discipline
 

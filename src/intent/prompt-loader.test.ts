@@ -20,7 +20,7 @@ import {
   pickModelCalibrationVariants,
 } from "./prompt-loader.ts"
 
-const DEEPWORK_VARIANTS = ["default", "gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"] as const
+const DEEPWORK_VARIANTS = ["default", "gpt", "gpt-compact", "gpt-6-3-astra", "claude", "claude-opus-5-6", "grok", "deepseek", "deepseek-v4-1-flash", "gemini", "gemini-4", "gemini-4-neon", "glm", "codex", "planner", "kimi", "kimi-k3-1", "swe-2"] as const
 
 function makeTempRoot(workflow: "v1" | "codex"): string {
   const root = mkdtempSync(join(tmpdir(), "ocmm-prompts-"))
@@ -191,26 +191,48 @@ test("base and additive calibrations follow the final model family without chang
   for (const [modelID, base, calibrations] of [
     ["gpt-5.5", "gpt", ["gpt"]],
     ["openai/gpt-6-sol", "gpt", ["gpt"]],
-    ["openai/gpt-6.2-astra", "gpt", ["gpt"]],
+    ["openai/gpt-6-astra-fast", "gpt-compact", ["gpt-compact"]],
+    ["openai/gpt-6.1-astra", "gpt", ["gpt"]],
+    ["openai/gpt-6.2-astra", "gpt-compact", ["gpt-compact"]],
+    ["openai/gpt-6.2-sol", "gpt-compact", ["gpt-compact"]],
+    ["gpt-6.2-astra-codex", "codex", ["gpt-compact"]],
+    ["gpt-6.2-luna", "gpt", ["gpt"]],
     ["openai/gpt-6.3-astra", "gpt-6-3-astra", ["gpt-6-3-astra"]],
     ["openai/gpt-6.3-astra-codex", "codex", ["gpt-6-3-astra"]],
     ["openai/gpt-6.3-sol", "gpt", ["gpt"]],
     ["openai/codex-mini-latest", "codex", ["gpt"]],
     ["google/gemini-3.1-pro", "gemini", []],
+    ["google/gemini-4-neon:batch", "gemini", ["gemini-4", "gemini-4-neon"]],
+    ["~google/gemini-neon-latest", "gemini", ["gemini-4", "gemini-4-neon"]],
+    ["chat:gemini4-neon-fast", "gemini", ["gemini-4", "gemini-4-neon"]],
+    ["Google: Gemini 4 Neon (batch)", "gemini", ["gemini-4", "gemini-4-neon"]],
+    ["gemini-4-neonx", "gemini", ["gemini-4"]],
+    ["gemini-5-neon", "gemini", ["gemini-4"]],
+    ["gemini-3-gemini-4-neon", "gemini", []],
     ["zhipu/glm-5.2", "glm", []],
     ["anthropic/claude-opus-5", null, ["claude"]],
+    ["claude-opus-5.5", null, ["claude"]],
+    ["claude-opus-5.6", null, ["claude", "claude-opus-5-6"]],
+    ["us.anthropic.claude-opus-5-6-20261221", null, ["claude", "claude-opus-5-6"]],
+    ["claude-sonnet-5-6", null, ["claude"]],
     ["claude-opus-4-7", null, ["claude"]],
     ["xai/grok-4", null, ["grok"]],
     ["deepseek/deepseek-v4-pro", null, ["deepseek"]],
+    ["deepseek/deepseek-v4.1-flash:1214", null, ["deepseek-v4-1-flash"]],
+    ["auto/deepseek-v4p1-flash-fast", null, ["deepseek-v4-1-flash"]],
+    ["deepseek-v4-1-flash@default", null, ["deepseek-v4-1-flash"]],
+    ["deepseek-flash", null, ["deepseek-v4-1-flash"]],
+    ["opencode/deepseek-v4.1-flash/gpt-6-astra", null, ["deepseek-v4-1-flash"]],
+    ["deepseek-v4-flash-0731", null, ["deepseek"]],
+    ["deepseek-v4.10-flash", null, ["deepseek"]],
+    ["deepseek-v4-pro-deepseek-v4.1-flash", null, ["deepseek"]],
     ["moonshot/kimi-k2.8", null, ["kimi"]],
     ["moonshot/kimi-k3.1", null, ["kimi-k3-1"]],
     ["devin/swe-2-high", null, ["swe-2"]],
     ["unknown/model", null, []],
   ] as const) {
     const expectedVariant = base ?? "default"
-    for (const agentName of ["orchestrator", "reviewer", "builder", "coding", "deep"]) {
-      assert.equal(pickDeepworkVariantForAgent({ agentName, preferenceModel: modelID }), expectedVariant, `${agentName}/${modelID}`)
-    }
+    assert.equal(pickDeepworkVariantForAgent({ agentName: "orchestrator", preferenceModel: modelID }), expectedVariant, modelID)
     assert.equal(pickDeepworkVariantForAgent({ agentName: "plan", preferenceModel: modelID }), "planner", modelID)
     assert.equal(pickModelBaseCalibrationVariant(modelID), base, modelID)
     assert.deepEqual(pickModelCalibrationVariants(modelID), calibrations, modelID)

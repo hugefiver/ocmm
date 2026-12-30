@@ -25,6 +25,7 @@ function seriesKind(series: string | undefined): "gpt" | "claude" | undefined {
 /** Semantic facts for the first identifier in a complete model field, never a guessed route. */
 export function recognizeModelName(modelID: string, promptAliases = false): {
   kind: ModelKind
+  promptPreset?: "gemini-4-neon" | "deepseek-v4-1-flash"
   generation?: number
   version: Version | null
   versionParts: number
@@ -178,6 +179,10 @@ export function recognizeModelName(modelID: string, promptAliases = false): {
   if (start === tokens.length) return null
   const identifier = identifierAt(start)!
   const { kind, version, versionParts, generation, series, fable } = identifier
+  const first = promptAliases ? modelID.slice(positions[start]).toLowerCase() : ""
+  const promptPreset = /^(?:gemini\/)?gemini[._\s-]?(?:4[._\s-]neon|neon[._-]latest)(?:$|[\s/@:._-])/.test(first)
+    ? "gemini-4-neon"
+    : /^(?:deepseek\/)?deepseek-(?:v4(?:[.-]1|p1)-)?flash(?:$|[-:@/])/.test(first) ? "deepseek-v4-1-flash" : undefined
   let end = tokens.length
   let codex = kind === "codex"
   for (let index = identifier.coreEnd; index < tokens.length; index += 1) {
@@ -203,6 +208,7 @@ export function recognizeModelName(modelID: string, promptAliases = false): {
     attributes[0] === "k27" || attributes[0] === "k2p7"
     || (attributes[0] === "k2" && (attributes[1] === "p7" || attributes[1] === "7")))))
   return {
+    ...(promptPreset && { promptPreset }),
     kind, generation, version, versionParts, lane, series: series as GptLane | ClaudeSeries | undefined, codex,
     mini: attributes.includes("mini"), opus, fable, kimiAlias, kimi27,
     swe2OrLater: kind === "swe-2" && version !== null && version[0] >= 2,
@@ -290,7 +296,7 @@ export function isKimiK31OrLaterPromptModel(modelID: string): boolean {
 /** Select the Gemini 4 calibration for this and later generations. */
 export function isGemini4PromptModel(modelID: string): boolean {
   const model = recognizeModelName(modelID, true)
-  return model?.kind === "gemini" && model.version !== null && model.version[0] >= 4
+  return model?.kind === "gemini" && (model.promptPreset === "gemini-4-neon" || (model.version !== null && model.version[0] >= 4))
 }
 
 /** Devin SWE-2 effort lanes. This is a prompt match, not a Kimi reasoning family. */

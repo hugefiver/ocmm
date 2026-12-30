@@ -69,6 +69,7 @@ test("Claude, Gemini, Kimi, and mini detectors respect version boundaries", () =
   assert.equal(isClaudeOpus5Model("claude-opus-5.5"), true)
   assert.equal(isClaudeOpus5Model("claude-opus-4-8"), false)
   assert.equal(isGemini4PromptModel("gemini-4.1-pro"), true)
+  assert.equal(isGemini4PromptModel("gemini-neon-latest"), true)
   assert.equal(isGemini4PromptModel("gemini-3.1-pro"), false)
   assert.equal(isGeminiModel("gemini-3-flash", "unknown"), true)
   assert.equal(isKimiPromptModel("moonshot/kimi-k3.1"), true)

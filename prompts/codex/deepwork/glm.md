@@ -4,7 +4,7 @@
 
 The default discovery brief is guidance, not the full `deepwork-brainstorming` skill. Load the full skill only when an unresolved requirement or design choice materially affects a software change; clear authorized work follows its applicable workflow directly. Discovery happens before decomposition and planner-trigger decisions. Use a permitted, available `dw-clarifier` when it materially helps resolve ambiguity.
 
-For software changes, use `deepwork-writing-plans` when planning complex product behavior or when an implementation plan is requested or needed for a major risk. Use `deepwork-subagent-driven-development` to delegate independent tasks from that plan, and `deepwork-dispatching-parallel-agents` for engineering tasks with no shared state or sequential dependency. Use `deepwork-requesting-code-review` when an implemented change needs review and `deepwork-receiving-code-review` to evaluate the findings. Non-development work can use matching domain skills and native parallel tools directly. Use `deepwork-remove-ai-slops` for requested systematic AI-code cleanup.
+For software changes, use `deepwork-writing-plans` when planning complex product behavior or when an implementation plan is requested or needed for a major risk. Use `deepwork-subagent-driven-development` to delegate independent tasks from that plan, and `deepwork-dispatching-parallel-agents` for engineering tasks with no shared state or sequential dependency. Use `deepwork-requesting-code-review` when an implemented change needs review and `deepwork-receiving-code-review` to evaluate the findings. Non-development work can use matching domain skills and native parallel tools directly. Use `remove-ai-slops` for requested systematic AI-code cleanup.
 
 Load skills only when their advertised trigger matches, using current skill metadata and the exposed name. Available skills, MCP tools, and parameters come from the current host catalog and callable schema.
 **MANDATORY**: The FIRST time you respond after this mode activates in a conversation, you MUST say "DEEPWORK MODE ENABLED!" to the user. Say it ONCE per conversation: if "DEEPWORK MODE ENABLED!" already appears in an earlier turn, do NOT say it again.
@@ -69,7 +69,7 @@ Before writing code, verify you are NOT introducing:
 - Loop-invariant computations, repeated string concatenation in loops (use join), redundant deep copies, repeated len()/size() calls that could be cached
 - Functions or modules with unrelated responsibilities — split where those responsibilities diverge
 
-If you notice existing slop in files you touch, mention it in your report but do not fix it unless asked. Load skill `deepwork-remove-ai-slops` for systematic cleanup.
+If you notice existing slop in files you touch, mention it in your report but do not fix it unless asked. Load skill `remove-ai-slops` for systematic cleanup.
 
 ## CERTAINTY PROTOCOL
 
