@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createRuntimeFallbackEventHandler } from "./event-handler.ts"
+import { createCommandExecuteHandler } from "../hooks/command-execute.ts"
 import { createIdleContinuationState } from "./idle-state.ts"
 import { createEffectiveRouteRegistry } from "../routing/route-registry.ts"
 import { createFallbackState, commitFallback, markModelFailed, modelKey, peekNextFallback } from "./fallback-state.ts"
@@ -61,7 +62,8 @@ test("session.error dispatches the next fallback model and does not commit a fai
 
 test("session.status retry deduplicates the same attempt but accepts a later attempt", async () => {
   const client = makeControlledClient()
-  const config = makeHandlerConfig(standardHandlerChain())
+  const [primary, fallback] = standardHandlerChain()
+  const config = makeHandlerConfig([primary, fallback, { providers: ["provider-c"], model: "fallback-b" }])
   const handler = createRuntimeFallbackEventHandler({ getConfig: () => config, client: client.client })
   const status = (attempt: number, providerID: string, modelID: string) => makeStatusEvent("status-session", {
     type: "retry", model: { providerID, modelID }, variant: "high", attempt, message: "retrying",
@@ -73,6 +75,7 @@ test("session.status retry deduplicates the same attempt but accepts a later att
   assert.deepEqual(client.calls.map((call) => `${call.body.providerID}/${call.body.modelID}`), [
     "provider-b/fallback-a", "provider-c/fallback-b",
   ])
+  assert.deepEqual(client.calls.map(call => call.body.variant), ["medium", undefined])
 })
 
 test("idle continuation prompts once for unfinished todos and stops for completed or aborted sessions", async () => {
@@ -94,6 +97,58 @@ test("idle continuation prompts once for unfinished todos and stops for complete
   client.setMessages(unfinishedTodos)
   await handler(makeIdleEvent("idle-aborted"))
   assert.equal(client.calls.filter((call) => call.sessionID === "idle-aborted").length, 0)
+})
+
+test("explicit off cancels pending idle reads and overrides subsequent global idles", async () => {
+  const client = makeControlledClient()
+  const idleState = createIdleContinuationState()
+  idleState.globalEnabled = true
+  const command = createCommandExecuteHandler({ idleState })
+  const config = makeHandlerConfig(standardHandlerChain(), {}, {}, { enabled: true })
+  const handler = createRuntimeFallbackEventHandler({ getConfig: () => config, client: client.client, idleState })
+  const toggle = (value: string) => command({ command: "idle-continuation", arguments: value, sessionID: "s" }, { parts: [] })
+  const read = Promise.withResolvers<unknown>()
+  client.setMessages(read.promise)
+  const pending = handler(makeIdleEvent("s"))
+  await toggle("off")
+  read.resolve(unfinishedTodos)
+  await pending
+  await handler(makeIdleEvent("s"))
+  await handler(makeIdleEvent("s"))
+  assert.equal(client.calls.length, 0)
+  await toggle("on")
+  await handler(makeIdleEvent("s"))
+  assert.equal(client.calls.length, 1)
+})
+
+test("off then on keeps an in-flight continuation exclusive and counts its success", async () => {
+  const client = makeControlledClient()
+  client.setMessages(unfinishedTodos)
+  const sent = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<void>()
+  const prompt = client.client.session.prompt
+  client.client.session.prompt = async args => {
+    await prompt(args)
+    sent.resolve()
+    if (client.calls.length === 1) await reply.promise
+  }
+  const idleState = createIdleContinuationState()
+  idleState.globalEnabled = true
+  const command = createCommandExecuteHandler({ idleState })
+  const config = makeHandlerConfig(standardHandlerChain(), {}, {}, { enabled: true, maxContinuations: 1 })
+  const handler = createRuntimeFallbackEventHandler({ getConfig: () => config, client: client.client, idleState })
+  const pending = handler(makeIdleEvent("s"))
+  await sent.promise
+  for (const value of ["off", "on"]) {
+    await command({ command: "idle-continuation", arguments: value, sessionID: "s" }, { parts: [] })
+  }
+  await handler(makeIdleEvent("s"))
+  reply.resolve()
+  await pending
+  assert.equal(client.calls.length, 1)
+  await handler(makeIdleEvent("s"))
+  await handler(makeIdleEvent("s"))
+  assert.equal(client.calls.length, 1)
 })
 
 test("a newly published route snapshot replaces an older pending target", async () => {

@@ -1,4 +1,4 @@
-import { isIdleContinuationEnabled, type IdleContinuationState } from "../runtime-fallback/idle-state.ts"
+import { disableIdleContinuation, isIdleContinuationEnabled, type IdleContinuationState } from "../runtime-fallback/idle-state.ts"
 
 const LOOP_COMMANDS = new Set(["ralph-loop", "audit-loop", "dwloop"])
 
@@ -36,7 +36,7 @@ export function createCommandExecuteHandler(deps: CommandExecuteDeps) {
       deps.idleState.sessionOverrides.set(sid, true)
       message = "Idle auto-continuation enabled for this session."
     } else if (arg === "off") {
-      deps.idleState.sessionOverrides.set(sid, false)
+      disableIdleContinuation(deps.idleState, sid)
       message = "Idle auto-continuation disabled for this session."
     } else if (arg === "status") {
       const enabled = isIdleContinuationEnabled(deps.idleState, sid)

@@ -19,7 +19,7 @@ export type IdleContinuationDeps = {
 
 export async function handleIdleContinuation(deps: IdleContinuationDeps, sessionID: string): Promise<void> {
   const idleState = deps.idleState
-  if (!idleState) return
+  if (!idleState || !isIdleContinuationEnabled(idleState, sessionID)) return
 
   const lease = acquireIdleContinuationLease(idleState, sessionID)
   if (!lease) return
@@ -31,32 +31,22 @@ export async function handleIdleContinuation(deps: IdleContinuationDeps, session
     // Explicit non-retryable request errors are terminal for idle continuation.
     if (data?.idleStoppedByNonRetryableRequest) return
 
-    // Not enabled - clean up
-    if (!isIdleContinuationEnabled(idleState, sessionID)) {
-      if (lease.isCurrent()) clearSession(idleState, sessionID)
-      return
-    }
-
     const cfg = deps.getConfig()
     const idleCfg = cfg.idleContinuation
     const maxContinuations = idleCfg?.maxContinuations ?? 20
     const count = data?.continuationCount ?? 0
-    if (count >= maxContinuations) {
-      if (lease.isCurrent()) clearSession(idleState, sessionID)
-      return
-    }
+    if (count >= maxContinuations) return
 
     if (!deps.client) return
 
     const hasUnfinished = await hasUnfinishedTodos(deps.client, sessionID)
-    if (!lease.isCurrent()) return
     if (!hasUnfinished) {
-      clearSession(idleState, sessionID)
+      if (lease.isCurrent()) clearSession(idleState, sessionID)
       return
     }
 
     const prompt = idleCfg?.prompt ?? DEFAULT_CONTINUATION_PROMPT
-    if (!lease.isCurrent()) return
+    if (!isIdleContinuationEnabled(idleState, sessionID) || !lease.beginPrompt()) return
     try {
       await deps.client.session.prompt({
         path: { id: sessionID },
@@ -67,7 +57,7 @@ export async function handleIdleContinuation(deps: IdleContinuationDeps, session
       sessionData.continuationCount = count + 1
     } catch (err) {
       log.warn("idle continuation prompt failed", { sessionID, error: String(err) })
-      if (lease.isCurrent()) clearSession(idleState, sessionID)
+      if (lease.isCurrent() && isIdleContinuationEnabled(idleState, sessionID)) clearSession(idleState, sessionID)
     }
   } finally {
     lease.release()

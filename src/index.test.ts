@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createPlugin } from "./index.ts"
+import { makeControlledClient, makeIdleEvent, unfinishedTodos } from "./runtime-fallback/event-handler.test-helpers.ts"
 
 const PLUGIN_ENV_KEYS = ["OCMM_PROFILE", "OCMM_NO_PROFILE", "OCMM_FAST", "OPENCODE_CONFIG_CONTENT"] as const
 type PluginEnvKey = (typeof PLUGIN_ENV_KEYS)[number]
@@ -104,6 +105,24 @@ test("reload refreshes config-dependent tool map", async () => {
     writeFileSync(configPath, JSON.stringify({}))
     reload()
     assert.equal(pluginInterface.tool?.edit, undefined)
+  })
+})
+
+test("reload disables pending global continuation without cancelling a session opt-in", async () => {
+  await withIsolatedConfig({ idleContinuation: { enabled: true } }, async (cwd) => {
+    const client = makeControlledClient()
+    const read = Promise.withResolvers<unknown>()
+    client.setMessages(read.promise)
+    const { pluginInterface, reload } = createPlugin({ directory: cwd, client: client.client })
+    await pluginInterface["command.execute.before"]!(
+      { command: "idle-continuation", arguments: "on", sessionID: "explicit" }, { parts: [] },
+    )
+    const pending = ["global", "explicit"].map(id => pluginInterface.event!(makeIdleEvent(id)))
+    writeFileSync(join(cwd, ".opencode", "ocmm.jsonc"), JSON.stringify({ idleContinuation: { enabled: false } }))
+    reload()
+    read.resolve(unfinishedTodos)
+    await Promise.all(pending)
+    assert.deepEqual(client.calls.map(call => call.sessionID), ["explicit"])
   })
 })
 

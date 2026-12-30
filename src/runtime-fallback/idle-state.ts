@@ -8,7 +8,7 @@ type IdleSessionRecord = {
   generation: number
   lifecycle: "lazy" | "observed" | "deleted"
   data?: IdleSessionData
-  leased: boolean
+  lease: "reading" | "prompting" | null
 }
 
 export type IdleContinuationState = {
@@ -20,6 +20,7 @@ export type IdleContinuationState = {
 
 export type IdleContinuationLease = {
   isCurrent(): boolean
+  beginPrompt(): boolean
   release(): void
 }
 
@@ -34,7 +35,7 @@ export function isIdleContinuationEnabled(state: IdleContinuationState, sessionI
 function recordFor(state: IdleContinuationState, sessionID: string): IdleSessionRecord {
   let record = state.records.get(sessionID)
   if (!record) {
-    record = { generation: ++state.nextGeneration, lifecycle: "lazy", leased: false }
+    record = { generation: ++state.nextGeneration, lifecycle: "lazy", lease: null }
     state.records.set(sessionID, record)
   }
   return record
@@ -50,7 +51,7 @@ export function beginIdleSession(state: IdleContinuationState, sessionID: string
   if (record.lifecycle === "observed") return
   record.generation = ++state.nextGeneration
   record.data = undefined
-  record.leased = false
+  record.lease = null
   record.lifecycle = "observed"
 }
 
@@ -58,9 +59,19 @@ export function invalidateIdleSession(state: IdleContinuationState, sessionID: s
   const record = recordFor(state, sessionID)
   record.generation = ++state.nextGeneration
   record.data = undefined
-  record.leased = false
+  record.lease = null
   record.lifecycle = "deleted"
   state.sessionOverrides.delete(sessionID)
+}
+
+export function disableIdleContinuation(state: IdleContinuationState, sessionID: string): void {
+  state.sessionOverrides.set(sessionID, false)
+  const record = state.records.get(sessionID)
+  // Discard a pending read across off → on, but retain ownership of a prompt already sent.
+  if (record?.lease === "reading") {
+    record.generation = ++state.nextGeneration
+    record.lease = null
+  }
 }
 
 export function acquireIdleContinuationLease(
@@ -68,17 +79,22 @@ export function acquireIdleContinuationLease(
   sessionID: string,
 ): IdleContinuationLease | undefined {
   const record = recordFor(state, sessionID)
-  if (record.lifecycle === "deleted" || record.leased) return undefined
+  if (record.lifecycle === "deleted" || record.lease) return undefined
   const generation = record.generation
-  record.leased = true
+  record.lease = "reading"
   const isCurrent = (): boolean => {
     const current = state.records.get(sessionID)
-    return current === record && current.generation === generation && current.leased
+    return current === record && current.generation === generation && current.lease !== null
   }
   return {
     isCurrent,
+    beginPrompt() {
+      if (!isCurrent()) return false
+      record.lease = "prompting"
+      return true
+    },
     release() {
-      if (isCurrent()) record.leased = false
+      if (isCurrent()) record.lease = null
     },
   }
 }
@@ -87,7 +103,7 @@ export function markSessionAborted(state: IdleContinuationState, sessionID: stri
   const record = recordFor(state, sessionID)
   if (record.lifecycle === "deleted") return
   record.generation = ++state.nextGeneration
-  record.leased = false
+  record.lease = null
   getSessionData(state, sessionID).aborted = true
 }
 
@@ -98,7 +114,7 @@ export function markSessionIdleStoppedByNonRetryableRequest(
   const record = recordFor(state, sessionID)
   if (record.lifecycle === "deleted") return
   record.generation = ++state.nextGeneration
-  record.leased = false
+  record.lease = null
   getSessionData(state, sessionID).idleStoppedByNonRetryableRequest = true
 }
 
