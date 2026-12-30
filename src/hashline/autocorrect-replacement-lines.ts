@@ -64,6 +64,13 @@ export function restoreOldWrappedLines(originalLines: string[], replacementLines
   return correctedLines
 }
 
+// A split inside a quoted value, comment or parenthesized expression would change the program.
+function isWholeStatement(line: string): boolean {
+  const code = line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "")
+  if (/["'`]|\/\/|\/\*|--\s|^#|\s#\s/.test(code)) return false
+  return (code.match(/[([{]/g)?.length ?? 0) === (code.match(/[)\]}]/g)?.length ?? 0)
+}
+
 export function maybeExpandSingleLineMerge(
   originalLines: string[],
   replacementLines: string[]
@@ -105,7 +112,8 @@ export function maybeExpandSingleLineMerge(
         matchedLen = part.length
       }
     }
-    if (idx === -1) {
+    const gap = merged.slice(offset, idx)
+    if (idx === -1 || (indices.length === 0 ? gap.trim() !== "" : !/^\s*(?:&&|\|\||\?\?|[?:=,+\-*/.(])?\s*$/.test(gap))) {
       orderedMatch = false
       break
     }
@@ -113,6 +121,8 @@ export function maybeExpandSingleLineMerge(
     offset = idx + matchedLen
   }
 
+  const indent = (line: string, i: number) =>
+    ((i === 0 && leadingWhitespace(merged)) || leadingWhitespace(originalLines[i])) + line
   const expanded: string[] = []
   if (orderedMatch) {
     for (let i = 0; i < indices.length; i += 1) {
@@ -127,10 +137,12 @@ export function maybeExpandSingleLineMerge(
     }
   }
 
-  if (orderedMatch && expanded.length === originalLines.length) {
-    return expanded
+  if (orderedMatch && expanded.length === originalLines.length && expanded.slice(0, -1).every(line =>
+    isWholeStatement(line) && /(?:&&|\|\||\?\?|[=,+*/.\-])$/.test(line))) {
+    return expanded.map(indent)
   }
 
+  if (!parts.every((part) => part.endsWith(";"))) return replacementLines
   const semicolonSplit = merged
     .split(/;\s+/)
     .map((line, idx, arr) => {
@@ -142,8 +154,8 @@ export function maybeExpandSingleLineMerge(
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
 
-  if (semicolonSplit.length === originalLines.length) {
-    return semicolonSplit
+  if (semicolonSplit.length === originalLines.length && semicolonSplit.every(isWholeStatement)) {
+    return semicolonSplit.map(indent)
   }
 
   return replacementLines

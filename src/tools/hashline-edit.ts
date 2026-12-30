@@ -45,6 +45,7 @@ WORKFLOW:
 Rules:
 - All edits in one call reference the ORIGINAL file state. Do not adjust line numbers for prior edits in the same call.
 - replace removes lines pos..end inclusive and inserts only the provided lines.
+- Combine overlapping replacements and any insertions inside them into a single replace.
 - append/prepend with an anchor insert after/before that anchor; without anchors they write EOF/BOF and can create missing files.
 - lines must contain plain replacement text only. Hashline prefixes and diff plus markers are stripped automatically.
 - delete=true requires edits=[] and no rename.
