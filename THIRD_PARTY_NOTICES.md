@@ -121,6 +121,8 @@ SOFTWARE.
 
 Applies to `skills/avoid-ai-slop/` and its packaged Codex copy under `plugins/deepwork/skills/avoid-ai-slop/`.
 
+Adapted from the [engineering](https://github.com/lennney/stop-that-shit/blob/main/skills/stop-that-shit/SKILL.md) and [writing](https://github.com/lennney/stop-that-shit/blob/main/skills/stss/SKILL.md) guidance in Stop That Shit.
+
 ```text
 MIT License
 
@@ -156,6 +158,7 @@ Applies to `skills/coding-agent-sessions/` and its packaged Codex copy under `pl
 - Upstream attribution: Copyright (c) Yeongyu Kim and contributors
 - Local modifications: development-only upstream files (`.gitignore`, `.npmignore`, `pyrightconfig.json`, `scripts/tests/`) are omitted from this tree. The local Python 3.11+ standard-library implementation is retained rather than adopting the upstream Bun/TypeScript rewrite, and carries local modifications backported from upstream through `573e7885f6` (`~/.omo` discovery for `senpi`, intermediate `user_message` search matching, `sys.dont_write_bytecode = True` / `python3 -B`, and host-neutral OpenCode subagent examples).
 - DAP adapter arguments and runtime reference corrections in `skills/debugging/` and its packaged Codex copy adapt `code-yeongyu/oh-my-openagent` `6af94fd05c`.
+- The DAP client interface follows the `debug` tool in [oh-my-pi](https://github.com/can1357/oh-my-pi/tree/omp2).
 - Hashline edit handling (`4759a63277`, `18b41e76f2`, `a7a168e40a`), user permission limits (`37d092317b`), and `init-deep` and `report-fidelity` guidance (`b924ab534c`, `2047edfeed`) adapt `code-yeongyu/oh-my-openagent` to local tool and configuration contracts.
 - Other local adaptations informed by `code-yeongyu/oh-my-openagent` (including `skills/frontend/`, `skills/debugging/`, `skills/remove-ai-slops/`, and concurrency/provenance/cleanup/visual-research guidance informed by commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, `573e7885f6`, and `d6cd0295df`) are maintained host-neutral adaptations rather than verbatim upstream copies.
 
@@ -251,7 +254,7 @@ management and policies by vote, contract, or otherwise. Control can be direct o
 Applies to `skills/frontend/` and its packaged Codex copy under `plugins/deepwork/skills/frontend/`.
 
 - `skills/frontend/SKILL.md`, `references/design/README.md`, `references/design/_INDEX.md`, `references/design/aside.md`, `references/design/clone-from-url.md`, `references/design/design-system-architecture.md`, `references/design/dribbble.md`, `references/design/interaction-skill.md`, `references/design/react-dev-tooling-skill.md`, `references/perfection/README.md`, `references/perfection/react-perf-tooling.md`, `references/perfection/state-and-flow.md`, `references/visual-qa.md`, and `scripts/perfection/lighthouse-audit.py` are maintained local files.
-- `aside.md` and `clone-from-url.md` follow the workflow lineage of MIT-licensed `JCodesMore/ai-website-cloner-template` without copying template source.
+- `aside.md` and `clone-from-url.md` follow the workflow of the MIT-licensed [ai-website-cloner-template](https://github.com/JCodesMore/ai-website-cloner-template/tree/8dd9cb47dde0d49fec06ee1d69bedd04840f3c95) without copying template source.
 - Historical upstream reference lineage (not vendored in `ocmm` and not routed locally):
   - Open Design (`https://github.com/nexu-io/open-design`, commit `6afe7eae156bfa29251a51fd0636649c257f7444`, Copyright 2026 Open Design contributors, Apache-2.0)
   - taste-skill (`https://github.com/Leonxlnx/taste-skill`, commit `06d6028b5c623016c59ce8536f578e5a1127b499`, Copyright (c) 2026 Leonxlnx, MIT)

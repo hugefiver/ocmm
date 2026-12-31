@@ -67,7 +67,7 @@ The worktree is a fresh checkout — dependencies and build artifacts are not sh
 ```powershell
 Set-Location $worktreePath
 
-# Node / pnpm (ocmm uses pnpm)
+# Node / pnpm
 pnpm install
 
 # Cargo (if the project has Rust components)

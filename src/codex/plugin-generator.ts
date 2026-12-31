@@ -267,8 +267,6 @@ export async function buildCodexAgents(args: {
       developerInstructions: codexAgentInstructions({
         sourceName,
         prompt,
-        workflow: args.config.workflow,
-        preferredChain,
         skillBriefs,
       }),
     })
@@ -442,7 +440,7 @@ function writeCodexSkills(args: {
   mkdirSync(workflowSkillDir, { recursive: true })
   writeFileSync(
     join(workflowSkillDir, "SKILL.md"),
-    renderWorkflowSkill(args.config, args.agents),
+    renderWorkflowSkill(args.agents),
     "utf8",
   )
   return count + 1
@@ -598,9 +596,9 @@ ${renderCodexDispatchCompatibility()}
 - If an exact profile returns \`unknown agent_type\`, continue with Direct composition, then V1/V2 generic or flat dispatch, then Local execution.`
 }
 
-function renderWorkflowSkill(config: OcmmConfig, agents: readonly CodexAgentSpec[]): string {
+function renderWorkflowSkill(agents: readonly CodexAgentSpec[]): string {
   const agentRows = agents
-    .map((agent) => `| ${agent.name} | ${agent.reasoningEffort} | ${agent.sourceName} |`)
+    .map((agent) => `| ${agent.name} | ${agent.reasoningEffort} |`)
     .join("\n")
   const orderedOracleProfiles = renderOrderedOracleProfiles(agents)
   const planningLogicalTierProfiles = renderPlanningLogicalTierProfiles(agents)
@@ -611,8 +609,6 @@ description: "Use for a software engineering task in Codex that needs the Deepwo
 
 # Deepwork
 
-This is the Codex adapter skill for deepwork. Use it to apply Deepwork's autonomous workflow semantics inside Codex while leaving the OpenCode plugin untouched.
-
 ## Runtime Mapping
 
 - Use Codex \`update_plan\` for TodoWrite-style planning.
@@ -622,8 +618,6 @@ This is the Codex adapter skill for deepwork. Use it to apply Deepwork's autonom
 - Use generated \`${CODEX_AGENT_PREFIX}-*\` agent TOML files from this plugin bundle's \`agents/\` directory as installable profiles when you want Deepwork role prompts as Codex agents. Resolve the directory relative to the installed plugin root, not a source checkout path.
 
 ## Workflow
-
-Configured workflow: \`${config.workflow}\`
 
 1. Classify the request into quick, normal-task, coding, complex, deep, research, frontend, hard-reasoning, creative, or documenting.
 2. Select the matching Deepwork role or generated \`${CODEX_AGENT_PREFIX}-*\` Codex agent.
@@ -660,8 +654,8 @@ ${renderCodexRuntimeCompatibility()}
 
 ## Generated Agents
 
-| Codex agent | Profile effort | Deepwork source |
-|---|---|---|
+| Codex agent | Profile effort |
+|---|---|
 ${agentRows}
 
 Generated profile defaults are installation metadata, not mandatory choices. Actual delegation must preserve explicit user configuration and select overrides only from the currently available model catalog.
@@ -765,13 +759,10 @@ Concrete model names in docs, tests, or generated profile comments are examples 
 function codexAgentInstructions(args: {
   sourceName: string
   prompt: string
-  workflow: OcmmConfig["workflow"]
-  preferredChain: readonly string[]
   skillBriefs: string
 }): string {
   return [
-    `You are the deepwork Codex adapter for Deepwork agent "${args.sourceName}".`,
-    `Deepwork workflow: ${args.workflow}.`,
+    `You are the Deepwork "${args.sourceName}" agent in Codex.`,
     "Model defaults come from the generated profile. Runtime model selection must preserve explicit user configuration and use only models available in the current catalog.",
     "",
     "Codex tool compatibility:",
@@ -786,7 +777,6 @@ function codexAgentInstructions(args: {
     "",
     args.skillBriefs.replaceAll("`brainstorming`", "`deepwork-brainstorming`"),
     "",
-    "Original Deepwork prompt:",
     args.prompt,
     "",
     "## Subagent Dispatch Compatibility (HARD-GATE)",

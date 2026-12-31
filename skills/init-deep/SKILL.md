@@ -1,6 +1,6 @@
 ---
 name: init-deep
-description: "(builtin) Initialize hierarchical AGENTS.md knowledge base"
+description: Initialize hierarchical AGENTS.md knowledge base
 ---
 # /init-deep
 

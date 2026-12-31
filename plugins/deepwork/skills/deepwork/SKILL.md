@@ -5,8 +5,6 @@ description: "Use for a software engineering task in Codex that needs the Deepwo
 
 # Deepwork
 
-This is the Codex adapter skill for deepwork. Use it to apply Deepwork's autonomous workflow semantics inside Codex while leaving the OpenCode plugin untouched.
-
 ## Runtime Mapping
 
 - Use Codex `update_plan` for TodoWrite-style planning.
@@ -16,8 +14,6 @@ This is the Codex adapter skill for deepwork. Use it to apply Deepwork's autonom
 - Use generated `dw-*` agent TOML files from this plugin bundle's `agents/` directory as installable profiles when you want Deepwork role prompts as Codex agents. Resolve the directory relative to the installed plugin root, not a source checkout path.
 
 ## Workflow
-
-Configured workflow: `codex`
 
 1. Classify the request into quick, normal-task, coding, complex, deep, research, frontend, hard-reasoning, creative, or documenting.
 2. Select the matching Deepwork role or generated `dw-*` Codex agent.
@@ -117,30 +113,30 @@ Only when the callable schema exposes `fork_turns` may the agent use `fork_turns
 
 ## Generated Agents
 
-| Codex agent | Profile effort | Deepwork source |
-|---|---|---|
-| dw-builder | xhigh | builder |
-| dw-clarifier | xhigh | clarifier |
-| dw-code-search | medium | code-search |
-| dw-coding | xhigh | coding |
-| dw-complex | xhigh | complex |
-| dw-creative | high | creative |
-| dw-deep | xhigh | deep |
-| dw-doc-search | high | doc-search |
-| dw-documenting | high | documenting |
-| dw-explore | medium | explore |
-| dw-frontend | xhigh | frontend |
-| dw-hard-reasoning | max | hard-reasoning |
-| dw-media-reader | high | media-reader |
-| dw-normal-task | xhigh | normal-task |
-| dw-oracle | xhigh | oracle |
-| dw-oracle-2nd | xhigh | oracle-2nd |
-| dw-orchestrator | high | orchestrator |
-| dw-plan-critic | xhigh | plan-critic |
-| dw-planner | xhigh | planner |
-| dw-quick | medium | quick |
-| dw-research | xhigh | research |
-| dw-reviewer | xhigh | reviewer |
+| Codex agent | Profile effort |
+|---|---|
+| dw-builder | xhigh |
+| dw-clarifier | xhigh |
+| dw-code-search | medium |
+| dw-coding | xhigh |
+| dw-complex | xhigh |
+| dw-creative | high |
+| dw-deep | xhigh |
+| dw-doc-search | high |
+| dw-documenting | high |
+| dw-explore | medium |
+| dw-frontend | xhigh |
+| dw-hard-reasoning | max |
+| dw-media-reader | high |
+| dw-normal-task | xhigh |
+| dw-oracle | xhigh |
+| dw-oracle-2nd | xhigh |
+| dw-orchestrator | high |
+| dw-plan-critic | xhigh |
+| dw-planner | xhigh |
+| dw-quick | medium |
+| dw-research | xhigh |
+| dw-reviewer | xhigh |
 
 Generated profile defaults are installation metadata, not mandatory choices. Actual delegation must preserve explicit user configuration and select overrides only from the currently available model catalog.
 

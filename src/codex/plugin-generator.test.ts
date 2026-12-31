@@ -43,7 +43,7 @@ test("Codex agents carry final model and effort with calibrated instructions", a
   assert.equal(builder.name, `${CODEX_AGENT_PREFIX}-builder`)
   assert.equal(typeof builder.model, "string")
   assert.equal(typeof builder.reasoningEffort, "string")
-  assert.ok(builder.developerInstructions.includes("Original Deepwork prompt:"))
+  assert.match(builder.developerInstructions, /<deepwork-mode>\s*\S[\s\S]*<\/deepwork-mode>/)
   assert.ok(builder.developerInstructions.includes("Subagent Dispatch Compatibility"))
 })
 

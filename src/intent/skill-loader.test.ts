@@ -71,6 +71,7 @@ test("shared skills are discovered outside v1 injection and build OpenCode comma
     assert.equal(command?.name, name)
     assert.match(command?.description ?? "", /^\(ocmm - Skill\)/)
     assert.match(command?.template ?? "", /<skill-instruction>/)
+    assert.doesNotMatch(command?.template ?? "", /^#+ (?:Sources and license|Attribution|Provenance)$|^Adapted from |\[LICENSE\]\(\.\/LICENSE\)/im, name)
     assert.match(command?.template ?? "", /<user-request>\n\$ARGUMENTS\n<\/user-request>/)
   }
 })
